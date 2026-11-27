@@ -84,6 +84,7 @@ let showAllLoops = false;
 // feedback-loop annotation state - loops: [{id, name, type: 'R'|'B', nodes, color}]
 let loops = [];
 let loopMode = false, loopPicked = [], loopType = 'R';
+let editingLoopId = null; // set while the loop panel is editing a saved loop rather than creating one
 let loopColorSeq = 0, loopIdSeq = 0;
 let highlightedLoopIds = new Set(); // multiple loops can be highlighted at once - see toggleLoopHighlight()
 
@@ -97,8 +98,10 @@ let redoStack = []; // edits taken back by undo, newest last - emptied by any ne
 // near :root for how 6/7/8 (blue/orange/green) avoid colliding with those
 // hues' other meanings elsewhere on this canvas
 // a loop's color is either one of these theme-aware palette entries (the
-// automatic choice) or a custom '#rrggbb' the user picked from its row
+// automatic choice) or a custom '#rrggbb' the user picked from its row. Both
+// kinds are saved with the loop, so reordering loops never reshuffles colors.
 const isCustomLoopColor = (c) => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c);
+const isLoopColor = (c) => isCustomLoopColor(c) || (typeof c === 'string' && /^var\(--loop-[1-8]\)$/.test(c));
 const LOOP_COLORS = ['var(--loop-1)', 'var(--loop-2)', 'var(--loop-3)', 'var(--loop-4)', 'var(--loop-5)', 'var(--loop-6)', 'var(--loop-7)', 'var(--loop-8)'];
 
 // one entry per *user-intent* edit (delete/merge/rename/manual link add or
@@ -236,6 +239,10 @@ const X_ICON_SVG = '<svg class="icon-sm" viewBox="0 0 10 10" fill="none" stroke=
 // per-loop-row scale
 // a small "picture" glyph for "export this loop as a PNG" - same inline-SVG
 // reasoning as the two icons above
+// a small pencil for "edit this loop"
+const EDIT_ICON_SVG = '<svg class="icon-sm" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.6 1.4 L8.6 3.4 L3.4 8.6 L1 9 L1.4 6.6 Z"/></svg>';
+// six dots, the usual "drag to reorder" grip
+const GRIP_ICON_SVG = '<svg class="icon-sm" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="2" r="0.9"/><circle cx="6.5" cy="2" r="0.9"/><circle cx="3.5" cy="5" r="0.9"/><circle cx="6.5" cy="5" r="0.9"/><circle cx="3.5" cy="8" r="0.9"/><circle cx="6.5" cy="8" r="0.9"/></svg>';
 const PNG_ICON_SVG = '<svg class="icon-sm" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="0.8" y="0.8" width="8.4" height="8.4" rx="1.1"/><circle cx="3.4" cy="3.6" r="0.9"/><path d="M9 6.6 L6.4 4.2 L1.8 8.4"/></svg>';
 // polarity glyphs - drawn as SVG paths, not text, same reasoning as the
 // canvas polarity badge (createPolarityLabel): a "+"/"-"/"+/-" character
@@ -601,6 +608,7 @@ function cyclePolarity(s, t) {
   logChange('polarity', polarityMsg);
   pushUndoCheckpoint(polarityMsg);
   rebuildEdgeVisuals();
+  renderLoopList(); // a saved loop's R/B badge flags it if the signs now disagree
   return entry.polarity;
 }
 
@@ -730,7 +738,7 @@ function restoreLoopsAndLogFrom(source) {
       name: rl.name,
       type: rl.type,
       nodes: rl.nodes.slice(),
-      color: isCustomLoopColor(rl.color) ? rl.color : LOOP_COLORS[loopColorSeq % LOOP_COLORS.length],
+      color: isLoopColor(rl.color) ? rl.color : LOOP_COLORS[loopColorSeq % LOOP_COLORS.length],
     });
     loopColorSeq++; // advances either way, so the automatic colors of the other loops don't shift
   });
@@ -1046,11 +1054,51 @@ function setLoopMode(on) {
   document.getElementById('loop-panel').style.display = on ? '' : 'none';
   loopPicked.forEach(id => { const el = nodeEls.get(id); if (el) el.classList.remove('picked'); });
   loopPicked = [];
+  editingLoopId = null;
+  document.getElementById('loop-editing-note').style.display = 'none';
+  document.getElementById('loop-confirm').textContent = 'Save loop';
   document.getElementById('loop-name').value = '';
   setLoopTypePicker('R');
   showLoopStatus('', false);
   renderLoopPanel();
   if (on) clearSelection();
+}
+
+// reopens the loop panel on a saved loop: its variables already picked in
+// order, its name and type filled in; Save changes updates it in place
+// (same id, color and position in the list)
+function startLoopEdit(loop) {
+  setLoopMode(true);
+  editingLoopId = loop.id;
+  loopPicked = loop.nodes.filter(id => byId.has(id));
+  loopPicked.forEach(id => nodeEls.get(id).classList.add('picked'));
+  document.getElementById('loop-name').value = loop.name;
+  setLoopTypePicker(loop.type);
+  const note = document.getElementById('loop-editing-note');
+  note.textContent = `Editing "${loop.name}". Click variables on the map to add or remove them; the order matters.`;
+  note.style.display = '';
+  document.getElementById('loop-confirm').textContent = 'Save changes';
+  renderLoopPanel();
+  document.getElementById('loop-panel').scrollIntoView({ block: 'nearest' });
+}
+
+function updateLoop(id, nodeIds, name, type) {
+  const loop = loops.find(l => l.id === id);
+  name = name.trim();
+  if (!loop || !name) return null;
+  const check = validateLoopCycle(nodeIds);
+  if (!check.ok) {
+    showLoopStatus(`No direct link from "${check.from}" to "${check.to}" - pick a different order or add that link first.`, true);
+    return null;
+  }
+  loop.name = name;
+  loop.type = type;
+  loop.nodes = nodeIds.slice();
+  renderLoopList();
+  const msg = `Edited feedback loop "${name}" (${type}): ${nodeIds.join(' -> ')} -> ${nodeIds[0]}`;
+  logChange('loop-edit', msg);
+  pushUndoCheckpoint(msg);
+  return loop;
 }
 
 function toggleLoopPick(id) {
@@ -1087,6 +1135,7 @@ function renderLoopPanel() {
     list.appendChild(row);
   });
   document.getElementById('loop-confirm').disabled = loopPicked.length < 2;
+  updateLoopTypeHint();
 }
 
 const loopTypeGrid = document.getElementById('loop-type-grid');
@@ -1112,6 +1161,39 @@ function showLoopStatus(text, isError) {
   el.textContent = text;
   el.classList.toggle('is-error', !!isError);
   el.style.display = text ? '' : 'none';
+}
+
+// what the link signs say about a cycle: an even number of negative links
+// makes it reinforcing (R), an odd number balancing (B). type is null while
+// any link along it has no sign yet (unsigned = how many), or if a link is
+// missing altogether (then validateLoopCycle() reports which one).
+function loopTypeFromSigns(nodeIds) {
+  let negatives = 0, unsigned = 0;
+  for (let i = 0; i < nodeIds.length; i++) {
+    const a = nodeIds[i], b = nodeIds[(i + 1) % nodeIds.length];
+    const e = edgeEls.find(x => x.s === a && x.t === b);
+    if (!e) return { type: null, negatives, unsigned, missing: true };
+    if (e.polarity === '-') negatives++;
+    else if (e.polarity !== '+') unsigned++;
+  }
+  return { type: unsigned ? null : (negatives % 2 ? 'B' : 'R'), negatives, unsigned, missing: false };
+}
+
+// sets the R/B picker from the signs while variables are being picked, and
+// says why - the user can still override it afterwards
+function updateLoopTypeHint() {
+  const note = document.getElementById('loop-type-note');
+  if (loopPicked.length < 2) { note.style.display = 'none'; return; }
+  const r = loopTypeFromSigns(loopPicked);
+  if (r.missing) { note.style.display = 'none'; return; }
+  if (r.type) {
+    setLoopTypePicker(r.type);
+    const word = r.type === 'B' ? 'balancing' : 'reinforcing';
+    note.textContent = `Detected from the link signs: ${word} (${r.negatives} negative link${r.negatives === 1 ? '' : 's'}).`;
+  } else {
+    note.textContent = `${r.unsigned} link${r.unsigned === 1 ? ' has' : 's have'} no + or - yet, so choose R or B yourself (or set the signs first).`;
+  }
+  note.style.display = '';
 }
 
 // a cycle only counts if every consecutive pair - including the wrap-around
@@ -1323,6 +1405,51 @@ function startLoopRename(loop, nameEl) {
   }, { once: true });
 }
 
+// drag a loop row by its grip to move it up or down the list: the row moves
+// live as the pointer passes the middle of its neighbours; releasing it
+// commits the new order (logged, undoable), which saved files keep
+function startLoopReorder(ev, loop, li) {
+  if (ev.button !== undefined && ev.button !== 0) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const list = li.parentElement;
+  const from = loops.indexOf(loop);
+  const pointerId = ev.pointerId;
+  li.classList.add('is-dragging');
+  // tracked on window, not by capturing the pointer on the row: moving the
+  // row within the list (below) would silently drop a pointer capture
+  const move = (e) => {
+    if (e.pointerId !== pointerId) return;
+    const rows = [...list.querySelectorAll('.loop-row')].filter(r => r !== li);
+    const before = rows.find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+    if (before) { if (li.nextSibling !== before) list.insertBefore(li, before); }
+    else if (list.lastChild !== li) list.appendChild(li);
+  };
+  const end = (e) => {
+    if (e.pointerId !== pointerId) return;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    li.classList.remove('is-dragging');
+    // the click that ends a drag isn't a click on the row (which would toggle its highlight)
+    const swallow = (c) => { c.stopPropagation(); c.preventDefault(); };
+    window.addEventListener('click', swallow, { capture: true, once: true });
+    setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+    const order = [...list.querySelectorAll('.loop-row')].map(r => r.dataset.loopId);
+    const to = order.indexOf(loop.id);
+    if (to !== from) {
+      loops.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+      const msg = `Moved loop "${loop.name}" to position ${to + 1}`;
+      logChange('loop-edit', msg);
+      pushUndoCheckpoint(msg);
+    }
+    renderLoopList();
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+}
+
 // live while the picker is open; logged once it closes (the 'change' event)
 function setLoopColor(loop, color, row) {
   loop.color = color.toLowerCase();
@@ -1378,6 +1505,18 @@ function renderLoopList() {
     const badge = document.createElement('span');
     badge.className = 'loop-type-badge';
     badge.textContent = loop.type;
+    const signs = loopTypeFromSigns(loop.nodes);
+    if (signs.type && signs.type !== loop.type) {
+      badge.classList.add('is-mismatch');
+      badge.textContent = loop.type + '?';
+      badge.title = `Saved as ${loop.type === 'B' ? 'balancing' : 'reinforcing'}, but the link signs now make it ${signs.type === 'B' ? 'balancing' : 'reinforcing'} (${signs.negatives} negative link${signs.negatives === 1 ? '' : 's'}). Edit the loop to update it.`;
+    }
+
+    const edit = document.createElement('button');
+    edit.className = 'loop-row-edit';
+    edit.innerHTML = EDIT_ICON_SVG;
+    edit.title = 'Edit this loop: change its variables, their order, its name or R/B';
+    edit.addEventListener('click', (ev) => { ev.stopPropagation(); startLoopEdit(loop); });
 
     const png = document.createElement('button');
     png.className = 'loop-row-png';
@@ -1413,9 +1552,18 @@ function renderLoopList() {
     rm.title = 'Delete this loop';
     rm.addEventListener('click', (ev) => { ev.stopPropagation(); deleteLoop(loop.id); });
 
+    const grip = document.createElement('span');
+    grip.className = 'loop-row-grip';
+    grip.innerHTML = GRIP_ICON_SVG;
+    grip.title = 'Drag to change the order of the loops';
+    grip.addEventListener('click', (ev) => ev.stopPropagation());
+    grip.addEventListener('pointerdown', (ev) => startLoopReorder(ev, loop, li));
+
+    li.appendChild(grip);
     li.appendChild(swatch);
     li.appendChild(main);
     li.appendChild(badge);
+    li.appendChild(edit);
     li.appendChild(png);
     li.appendChild(rm);
     list.appendChild(li);
@@ -1428,10 +1576,13 @@ document.getElementById('loop-cancel').addEventListener('click', () => setLoopMo
 document.getElementById('loop-confirm').addEventListener('click', () => {
   if (loopPicked.length < 2) return;
   const name = document.getElementById('loop-name').value;
-  const loop = saveLoop(loopPicked.slice(), name, loopType);
+  const loop = editingLoopId
+    ? updateLoop(editingLoopId, loopPicked.slice(), name, loopType)
+    : saveLoop(loopPicked.slice(), name, loopType);
   if (loop) {
     setLoopMode(false);
-    toggleLoopHighlight(loop.id);
+    // light it up (an edited loop may already be lit - then just repaint it)
+    if (highlightedLoopIds.has(loop.id)) applySelectedLoopsTint(); else toggleLoopHighlight(loop.id);
   } else {
     document.getElementById('loop-name').focus();
   }
@@ -2674,8 +2825,8 @@ function exportPayload() {
       if (e.bend != null) o.bend = Math.round(e.bend * 10) / 10;
       return o;
     }),
-    // a custom color travels with the loop; a palette one is reassigned fresh on import
-    loops: loops.map(l => ({ name: l.name, type: l.type, nodes: l.nodes, ...(isCustomLoopColor(l.color) ? { color: l.color } : {}) })),
+    // the color travels with the loop (a palette 'var(--loop-N)' or a custom '#rrggbb')
+    loops: loops.map(l => ({ name: l.name, type: l.type, nodes: l.nodes, color: l.color })),
     levels: levels.map(l => ({ level: l.level, key: l.key, label: l.label, color: l.color })),
     // oldest first; a plain string unless the entry has a comment
     log: changeLog.slice().reverse().map(e => e.comment ? { text: e.text, comment: e.comment } : e.text),
@@ -3435,7 +3586,7 @@ function importGraph(raw) {
     const allExist = loopNodes.length >= 2 && loopNodes.every(id => byIdLocal.has(id));
     const check = allExist ? validateLoopCycle(loopNodes, edges) : { ok: false };
     if (name && check.ok) {
-      const color = isCustomLoopColor(rl.color) ? rl.color : LOOP_COLORS[loopColorSeq % LOOP_COLORS.length];
+      const color = isLoopColor(rl.color) ? rl.color : LOOP_COLORS[loopColorSeq % LOOP_COLORS.length];
       importedLoops.push({ id: 'loop-' + (++loopIdSeq), name, type, nodes: loopNodes.slice(), color });
       loopColorSeq++;
     } else {

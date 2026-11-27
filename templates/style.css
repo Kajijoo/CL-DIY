@@ -680,7 +680,7 @@ input[type="search"]:focus {
   border-radius: 3px;
   padding: 1px 5px;
 }
-.loop-row-remove, .loop-row-png {
+.loop-row-remove, .loop-row-png, .loop-row-edit {
   all: unset;
   cursor: pointer;
   color: var(--ink-soft);
@@ -688,7 +688,12 @@ input[type="search"]:focus {
   display: inline-flex;
 }
 .loop-row-remove:hover { color: var(--spotlight); }
-.loop-row-png:hover { color: var(--accent); }
+.loop-row-png:hover, .loop-row-edit:hover { color: var(--accent); }
+.loop-row-grip { display: inline-flex; flex: none; color: var(--ink-soft); opacity: 0.5; cursor: grab; touch-action: none; margin-left: -2px; }
+.loop-row:hover .loop-row-grip { opacity: 1; }
+.loop-row.is-dragging { opacity: 0.6; cursor: grabbing; }
+.loop-row.is-dragging .loop-row-grip { cursor: grabbing; }
+.loop-type-badge.is-mismatch { border-style: dashed; }
 .loop-empty { font-size: 0.78rem; color: var(--ink-soft); font-style: italic; }
 
 .changelog { border-top: 1px solid var(--line); padding-top: 10px; font-size: 0.78rem; margin-top: auto; }

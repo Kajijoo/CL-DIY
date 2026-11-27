@@ -216,8 +216,8 @@ def build_payload_from_json(json_path: str) -> dict:
         if ok:
             loop = {"name": name, "type": loop_type, "nodes": loop_nodes}
             color = rl.get("color")
-            if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", color):
-                loop["color"] = color  # a user-picked color; palette ones are reassigned in the browser
+            if isinstance(color, str) and re.fullmatch(r"#[0-9a-fA-F]{6}|var\(--loop-[1-8]\)", color):
+                loop["color"] = color  # kept as saved; a loop without one gets a palette color in the browser
             loops_payload.append(loop)
         else:
             loops_dropped += 1

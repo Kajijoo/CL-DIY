@@ -30,11 +30,13 @@ Everything happens in your browser. Nothing is uploaded anywhere.
   as positive (+) or negative (-).
 - **Subsystems:** colour-code variables by group (for example individual,
   community, system). Subsystems can be renamed, recoloured, added and removed.
-- **Feedback loops:** trace a loop by clicking its variables in order, save
-  it as reinforcing (R) or balancing (B), and highlight one or several
-  loops at once. CL-DIY checks that every saved loop is a real cycle.
-  Click a loop's colour dot to give it a different colour, or its name to
-  rename it.
+- **Feedback loops:** trace a loop by clicking its variables in order and
+  save it as reinforcing (R) or balancing (B); CL-DIY works out which from
+  the link signs, and flags a saved loop whose signs have since changed.
+  Highlight one or several loops at once. CL-DIY checks that every saved
+  loop is a real cycle. Edit a loop's variables later (pencil), give it a
+  different colour (colour dot), rename it (click its name) or drag it to
+  change the order of the list.
 - **Layout:** drag variables anywhere. Nodes stay where you put them; turn
   on the layout springs when you want the diagram to tidy itself.
 - **Undo, redo, search and a change log** of every edit. "Comment on edits" is

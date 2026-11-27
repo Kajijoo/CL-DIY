@@ -298,7 +298,7 @@ __STYLE_CSS__</style>
     <div>
       <p class="kicker">System dynamics</p>
       <h1>Feedback <span>loops</span></h1>
-      <p class="aside-note">Pick nodes on the map in order to trace a loop, then save it as reinforcing (R) or balancing (B).</p>
+      <p class="aside-note">Pick nodes on the map in order to trace a loop, then save it as reinforcing (R) or balancing (B) - CL-DIY suggests which from the link signs.</p>
     </div>
 
     <button class="mode-btn" id="loop-toggle" data-active="0">
@@ -306,10 +306,12 @@ __STYLE_CSS__</style>
       Annotate feedback loop...
     </button>
     <div class="loop-panel" id="loop-panel" style="display:none">
+      <p class="restore-note" id="loop-editing-note" style="display:none"></p>
       <p class="level-heading">Picked <span id="loop-count">0</span> node(s), in order</p>
       <div class="merge-picked-list" id="loop-picked-list"></div>
       <input type="text" class="mini-input" id="loop-name" placeholder="Name this loop..." autocomplete="off" />
       <div class="loop-type-grid" id="loop-type-grid"></div>
+      <p class="restore-note" id="loop-type-note" style="display:none"></p>
       <p class="loop-status" id="loop-status" style="display:none"></p>
       <div class="detail-actions">
         <button class="clear-btn" id="loop-cancel">Cancel</button>
