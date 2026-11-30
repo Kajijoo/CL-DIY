@@ -1405,49 +1405,114 @@ function startLoopRename(loop, nameEl) {
   }, { once: true });
 }
 
-// drag a loop row by its grip to move it up or down the list: the row moves
-// live as the pointer passes the middle of its neighbours; releasing it
-// commits the new order (logged, undoable), which saved files keep
+// drag a loop row by its grip: the row lifts out of the list and follows the
+// pointer, a dashed slot marks where it will land, and the other rows slide
+// out of the way. Releasing it commits the new order (logged, undoable, kept
+// in saved files) and the row glides into the slot; Esc puts it back.
 function startLoopReorder(ev, loop, li) {
   if (ev.button !== undefined && ev.button !== 0) return;
+  if (document.body.classList.contains('reordering-loops')) return; // one drag at a time
   ev.preventDefault();
   ev.stopPropagation();
   const list = li.parentElement;
-  const from = loops.indexOf(loop);
   const pointerId = ev.pointerId;
+  const from = loops.indexOf(loop);
+  const start = li.getBoundingClientRect();
+  const grabY = ev.clientY - start.top;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let pointerY = ev.clientY, done = false;
+
+  const slot = document.createElement('li');
+  slot.className = 'loop-slot';
+  slot.style.height = start.height + 'px';
+  slot.style.setProperty('--loop-color', loop.color);
+  list.insertBefore(slot, li);
+  // fixed, so the list's scrolling can't clip or move it
+  Object.assign(li.style, { left: start.left + 'px', top: start.top + 'px', width: start.width + 'px', height: start.height + 'px' });
   li.classList.add('is-dragging');
-  // tracked on window, not by capturing the pointer on the row: moving the
-  // row within the list (below) would silently drop a pointer capture
-  const move = (e) => {
-    if (e.pointerId !== pointerId) return;
-    const rows = [...list.querySelectorAll('.loop-row')].filter(r => r !== li);
-    const before = rows.find(r => { const b = r.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
-    if (before) { if (li.nextSibling !== before) list.insertBefore(li, before); }
-    else if (list.lastChild !== li) list.appendChild(li);
-  };
-  const end = (e) => {
-    if (e.pointerId !== pointerId) return;
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', end);
-    window.removeEventListener('pointercancel', end);
-    li.classList.remove('is-dragging');
+  document.body.classList.add('reordering-loops');
+
+  const otherRows = () => [...list.querySelectorAll('.loop-row')].filter(r => r !== li);
+
+  function placeSlot(before) {
+    if (before ? slot.nextElementSibling === before : !otherRows().some(r => slot.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)) return;
+    const rows = otherRows();
+    const oldTops = rows.map(r => r.getBoundingClientRect().top); // wherever they are right now, mid-slide included
+    list.insertBefore(slot, before);
+    rows.forEach((r, k) => {
+      r.getAnimations().forEach(a => a.cancel());
+      const shift = oldTops[k] - r.getBoundingClientRect().top;
+      if (shift && !reduceMotion) r.animate([{ transform: `translateY(${shift}px)` }, { transform: 'none' }], { duration: 170, easing: 'ease-out' });
+    });
+  }
+
+  function update() {
+    li.style.top = (pointerY - grabY) + 'px';
+    const centre = pointerY - grabY + start.height / 2;
+    // offsetTop, not the on-screen rect: a row that is still sliding must not
+    // flip the slot back and forth
+    const listTop = list.getBoundingClientRect().top - list.offsetTop - list.scrollTop;
+    placeSlot(otherRows().find(r => centre < listTop + r.offsetTop + r.offsetHeight / 2) || null);
+  }
+
+  // keeps a long list scrolling while the row is held near its top or bottom edge
+  function autoScroll() {
+    if (done) return;
+    const box = list.getBoundingClientRect(), EDGE = 30;
+    const before = list.scrollTop;
+    if (pointerY < box.top + EDGE) list.scrollTop -= 6;
+    else if (pointerY > box.bottom - EDGE) list.scrollTop += 6;
+    if (list.scrollTop !== before) update();
+    requestAnimationFrame(autoScroll);
+  }
+
+  function finish(commit) {
+    if (done) return;
+    done = true;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    window.removeEventListener('keydown', onKey, true);
+    document.body.classList.remove('reordering-loops');
     // the click that ends a drag isn't a click on the row (which would toggle its highlight)
     const swallow = (c) => { c.stopPropagation(); c.preventDefault(); };
     window.addEventListener('click', swallow, { capture: true, once: true });
     setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
-    const order = [...list.querySelectorAll('.loop-row')].map(r => r.dataset.loopId);
-    const to = order.indexOf(loop.id);
-    if (to !== from) {
-      loops.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-      const msg = `Moved loop "${loop.name}" to position ${to + 1}`;
-      logChange('loop-edit', msg);
-      pushUndoCheckpoint(msg);
+
+    const held = li.getBoundingClientRect();
+    if (commit && li.isConnected) { // not if the list was re-rendered under the drag (e.g. Cmd+Z)
+      list.insertBefore(li, slot);
+      const order = [...list.querySelectorAll('.loop-row')].map(r => r.dataset.loopId);
+      const to = order.indexOf(loop.id);
+      if (to !== from) {
+        loops.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+        const msg = `Moved loop "${loop.name}" to position ${to + 1}`;
+        logChange('loop-edit', msg);
+        pushUndoCheckpoint(msg);
+      }
     }
+    const scrolled = list.scrollTop;
     renderLoopList();
-  };
-  window.addEventListener('pointermove', move);
-  window.addEventListener('pointerup', end);
-  window.addEventListener('pointercancel', end);
+    list.scrollTop = scrolled; // re-rendering empties the list, which scrolls it back to the top
+    const row = [...document.querySelectorAll('.loop-row')].find(r => r.dataset.loopId === loop.id);
+    if (!row || reduceMotion) return;
+    const home = row.getBoundingClientRect();
+    row.classList.add('is-settling');
+    row.animate([
+      { transform: `translate(${held.left - home.left}px, ${held.top - home.top}px) scale(1.03)`, boxShadow: '0 12px 28px rgba(0, 0, 0, 0.3)' },
+      { transform: 'none', boxShadow: '0 0 0 rgba(0, 0, 0, 0)' },
+    ], { duration: 200, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' }).onfinish = () => row.classList.remove('is-settling');
+  }
+
+  const onMove = (e) => { if (e.pointerId === pointerId) { pointerY = e.clientY; update(); } };
+  const onUp = (e) => { if (e.pointerId === pointerId) finish(true); };
+  const onCancel = (e) => { if (e.pointerId === pointerId) finish(false); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); finish(false); } };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onCancel);
+  window.addEventListener('keydown', onKey, true);
+  requestAnimationFrame(autoScroll);
 }
 
 // live while the picker is open; logged once it closes (the 'change' event)
