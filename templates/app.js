@@ -2073,19 +2073,33 @@ function refreshLevelVisibility() {
 }
 
 // ---- pan / zoom ----
+// the svg has no viewBox on purpose: inside it one unit is one screen pixel,
+// so the pan (tx, ty) is in pixels and the pointer maths below is exact
 let tx = 0, ty = 0, scale = 1;
-const MIN_SCALE = 0.35, MAX_SCALE = 4.5;
+const MIN_SCALE = 0.1, MAX_SCALE = 4.5;
+const MAX_FIT_SCALE = 1.5; // a handful of variables shouldn't fill the screen
+let fitWhenSettled = false; // an upload without positions is still finding them - fit once it has
 
 function applyTransform() {
   viewport.setAttribute('transform', `translate(${tx},${ty}) scale(${scale})`);
 }
 
+// centers the diagram and zooms so all of its variables are in view
 function fitToStage() {
   const rect = stage.getBoundingClientRect();
-  const s = Math.min(rect.width / DATA.canvas.w, rect.height / DATA.canvas.h) * 0.96;
-  scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, s));
-  tx = (rect.width - DATA.canvas.w * scale) / 2;
-  ty = (rect.height - DATA.canvas.h * scale) / 2;
+  if (!rect.width || !rect.height) return; // not on screen
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  liveNodes.forEach(n => {
+    x0 = Math.min(x0, n.x - n.hw); x1 = Math.max(x1, n.x + n.hw);
+    y0 = Math.min(y0, n.y - n.hh); y1 = Math.max(y1, n.y + n.hh);
+  });
+  if (!liveNodes.length) { x0 = 0; y0 = 0; x1 = DATA.canvas.w; y1 = DATA.canvas.h; } // blank: just center the drawing area
+  // clear of the title above and the zoom buttons on the right
+  const side = Math.min(64, rect.width * 0.1), top = Math.min(80, rect.height * 0.15), bottom = Math.min(48, rect.height * 0.1);
+  const fit = Math.min((rect.width - 2 * side) / (x1 - x0), (rect.height - top - bottom) / (y1 - y0));
+  scale = liveNodes.length ? Math.max(MIN_SCALE, Math.min(MAX_FIT_SCALE, fit)) : 1;
+  tx = rect.width / 2 - (x0 + x1) / 2 * scale;
+  ty = (top + rect.height - bottom) / 2 - (y0 + y1) / 2 * scale;
   applyTransform();
 }
 
@@ -2127,7 +2141,18 @@ function zoomBy(f) {
   applyTransform();
 }
 
-window.addEventListener('resize', fitToStage);
+// a resized window keeps the zoom, and whatever was in the middle in the middle
+let stageSize = stage.getBoundingClientRect();
+window.addEventListener('resize', () => {
+  const old = stageSize;
+  stageSize = stage.getBoundingClientRect();
+  if (!old.width || !old.height) { fitToStage(); return; }
+  tx += (stageSize.width - old.width) / 2;
+  ty += (stageSize.height - old.height) / 2;
+  applyTransform();
+});
+// taking hold of the view or a variable calls off a pending automatic fit
+['pointerdown', 'wheel'].forEach(t => stage.addEventListener(t, () => { fitWhenSettled = false; }, { capture: true, passive: true }));
 fitToStage();
 
 // ---- drag nodes, with a light force simulation so neighbors follow and
@@ -2152,8 +2177,7 @@ let simRunning = false;
 let settleFrames = 0;
 
 // a screen position in diagram coordinates (the ones node positions use),
-// via the viewport group's own screen transform - so it accounts for the
-// SVG's viewBox scaling as well as the pan and zoom
+// via the viewport group's own screen transform
 function clientToWorld(clientX, clientY) {
   const pt = svg.createSVGPoint();
   pt.x = clientX; pt.y = clientY;
@@ -2221,6 +2245,7 @@ function simTick() {
     requestAnimationFrame(simTick);
   } else {
     simRunning = false;
+    if (fitWhenSettled) { fitWhenSettled = false; fitToStage(); }
   }
 }
 
@@ -4127,6 +4152,8 @@ function applyImport(converted, isXmile, droppedCount) {
   // a .xmile carries no positions - settle the random scatter above (which
   // needs the physics running, so free-arrange has to come off for it)
   if (isXmile) { setFreeMode(false); startSim(); }
+  fitToStage();
+  fitWhenSettled = isXmile;
 
   loops = converted.loops;
   renderLoopList();

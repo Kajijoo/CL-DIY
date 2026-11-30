@@ -278,15 +278,13 @@ def render(path: str, drop_suffix: str | None = None) -> str:
     html = html.replace("__GRAPH_JSON__", graph_json)
     html = html.replace("__COUNT_N__", str(data["counts"]["nodes"]))
     html = html.replace("__COUNT_E__", str(data["counts"]["edges"]))
-    html = html.replace("__CANVAS_W__", str(data["canvas"]["w"]))
-    html = html.replace("__CANVAS_H__", str(data["canvas"]["h"]))
     return html
 
 
 def load_template() -> str:
     """templates/page.html with style.css and app.js inlined into it, so the
     output stays a single self-contained file. The __PLACEHOLDER__ tokens
-    left inside (fonts, graph data, counts, canvas size) are filled by
+    left inside (fonts, graph data, counts) are filled by
     render()."""
     page = (TEMPLATE_DIR / "page.html").read_text(encoding="utf-8")
     page = page.replace("__STYLE_CSS__", (TEMPLATE_DIR / "style.css").read_text(encoding="utf-8"))
