@@ -897,6 +897,11 @@ body.reordering-loops, body.reordering-loops * { cursor: grabbing !important; us
   cursor: pointer;
 }
 .link-split-btn:hover { border-color: var(--accent); color: var(--accent); }
+.line-legend { margin-top: 10px; }
+.line-legend-row { display: flex; align-items: center; gap: 9px; min-height: 24px; color: var(--ink); }
+.line-legend-row svg { width: 34px; height: 8px; flex: none; color: var(--edge); }
+.line-legend-name { flex: 1; font-size: 0.78rem; font-weight: 600; cursor: text; overflow-wrap: anywhere; }
+.line-legend-name:hover { text-decoration: underline dotted; text-underline-offset: 2px; }
 .link-style-btn svg { width: 46px; height: 12px; }
 .link-style-btn:hover { border-color: var(--accent); color: var(--accent); }
 .link-style-btn[data-active="1"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }

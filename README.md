@@ -30,7 +30,8 @@ Everything happens in your browser. Nothing is uploaded anywhere.
   as positive (+) or negative (-). Click a variable or link to select it and
   press Delete or Backspace to remove it. A selected link can also be drawn
   solid, dashed or with short dashes, and a two-way arrow can be split into
-  two.
+  two. Name what each line style means in the sidebar; the names appear in the
+  legend of exported images.
 - **Title:** click at the top of the canvas to give the diagram a title. It is
   saved with the diagram and can be shown on the exported image.
 - **Subsystems:** colour-code variables by group (for example individual,

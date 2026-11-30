@@ -907,6 +907,11 @@ body.reordering-loops, body.reordering-loops * { cursor: grabbing !important; us
   cursor: pointer;
 }
 .link-split-btn:hover { border-color: var(--accent); color: var(--accent); }
+.line-legend { margin-top: 10px; }
+.line-legend-row { display: flex; align-items: center; gap: 9px; min-height: 24px; color: var(--ink); }
+.line-legend-row svg { width: 34px; height: 8px; flex: none; color: var(--edge); }
+.line-legend-name { flex: 1; font-size: 0.78rem; font-weight: 600; cursor: text; overflow-wrap: anywhere; }
+.line-legend-name:hover { text-decoration: underline dotted; text-underline-offset: 2px; }
 .link-style-btn svg { width: 46px; height: 12px; }
 .link-style-btn:hover { border-color: var(--accent); color: var(--accent); }
 .link-style-btn[data-active="1"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
@@ -1016,6 +1021,10 @@ body.reordering-loops, body.reordering-loops * { cursor: grabbing !important; us
       <div class="legend-row">
         <span class="edge-polarity-btn" data-polarity="+" style="cursor:default"><svg class="icon-sm" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M5 2 L5 8 M2 5 L8 5"/></svg></span><span class="edge-polarity-btn" data-polarity="-" style="cursor:default"><svg class="icon-sm" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M2 5 L8 5"/></svg></span>
         <span class="label-soft">Positive/negative relationship</span>
+      </div>
+      <div class="line-legend" id="line-legend" style="display:none">
+        <p class="level-heading">Line styles</p>
+        <div id="line-legend-list"></div>
       </div>
     </div>
     <div class="search-wrap">
@@ -1348,7 +1357,7 @@ body.reordering-loops, body.reordering-loops * { cursor: grabbing !important; us
 </div>
 
 <script>
-const DATA = {"title":"","nodes":[],"edges":[],"levels":[{"level":1,"key":"subsystem-1","label":"Subsystem 1","color":"#3987e5"},{"level":2,"key":"subsystem-2","label":"Subsystem 2","color":"#2f9e6b"},{"level":3,"key":"subsystem-3","label":"Subsystem 3","color":"#c98a2c"},{"level":4,"key":"subsystem-4","label":"Subsystem 4","color":"#b24f4f"}],"canvas":{"w":1550.0,"h":1220.0},"counts":{"nodes":0,"edges":0},"loops":[],"log":[],"loopsDropped":0};
+const DATA = {"lineNames":{},"title":"","nodes":[],"edges":[],"levels":[{"level":1,"key":"subsystem-1","label":"Subsystem 1","color":"#3987e5"},{"level":2,"key":"subsystem-2","label":"Subsystem 2","color":"#2f9e6b"},{"level":3,"key":"subsystem-3","label":"Subsystem 3","color":"#c98a2c"},{"level":4,"key":"subsystem-4","label":"Subsystem 4","color":"#b24f4f"}],"canvas":{"w":1550.0,"h":1220.0},"counts":{"nodes":0,"edges":0},"loops":[],"log":[],"loopsDropped":0};
 
 // Copyright 2026 Jiri Kaan and Wageningen University
 // SPDX-License-Identifier: Apache-2.0
@@ -1850,6 +1859,77 @@ function positionLabel(g, geo, t) {
 const LINK_STYLES = { solid: 'solid', dashed: 'dashed', dotted: 'short dashes' };
 const LINK_DASHES = { dashed: '6 4', dotted: '2 2.5' };
 const isLinkStyle = (s) => s === 'dashed' || s === 'dotted';
+// what each line means in this diagram, as named by the user in the sidebar
+// (only names they gave; part of the diagram like the subsystem names are)
+const LINE_NAME_DEFAULTS = { solid: 'Solid line', dashed: 'Dashed line', dotted: 'Short-dashed line' };
+let lineNames = {};
+const lineName = (style) => lineNames[style] || LINE_NAME_DEFAULTS[style];
+function cleanLineNames(raw) {
+  const out = {};
+  Object.keys(LINE_NAME_DEFAULTS).forEach(k => {
+    const v = raw && typeof raw[k] === 'string' ? raw[k].replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+    if (v) out[k] = v;
+  });
+  return out;
+}
+function setLineNames(raw) {
+  lineNames = cleanLineNames(raw);
+  renderLineLegend();
+}
+// the line styles drawn right now, in a fixed order; empty while every line
+// is solid, as there is nothing to explain then
+function stylesInUse(entries) {
+  const used = new Set(entries.map(e => e.style || 'solid'));
+  return used.has('dashed') || used.has('dotted') ? Object.keys(LINE_NAME_DEFAULTS).filter(k => used.has(k)) : [];
+}
+
+// sidebar key of the line styles in use; click a name to say what it means
+function renderLineLegend() {
+  const styles = stylesInUse(edgeVisuals || []);
+  document.getElementById('line-legend').style.display = styles.length ? '' : 'none';
+  const list = document.getElementById('line-legend-list');
+  list.replaceChildren();
+  styles.forEach(style => {
+    const row = document.createElement('div');
+    row.className = 'line-legend-row';
+    row.innerHTML = `<svg viewBox="0 0 34 8" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M0 4 L34 4"${LINK_DASHES[style] ? ` stroke-dasharray="${LINK_DASHES[style]}"` : ''}/></svg>`;
+    const name = document.createElement('span');
+    name.className = 'line-legend-name';
+    name.textContent = lineName(style);
+    name.title = 'Click to name what this line means (shown in the PNG legend)';
+    name.addEventListener('click', () => startLineRename(style, name));
+    row.appendChild(name);
+    list.appendChild(row);
+  });
+}
+
+// Enter or clicking away saves, Esc cancels, an empty name goes back to the default
+function startLineRename(style, nameEl) {
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = 'level-label-input mini-input';
+  input.maxLength = 60;
+  input.value = lineName(style);
+  nameEl.replaceWith(input);
+  input.focus();
+  input.select();
+  input.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter') input.blur();
+    if (ev.key === 'Escape') { input.value = lineName(style); input.blur(); }
+  });
+  input.addEventListener('blur', () => {
+    const oldName = lineName(style);
+    const typed = cleanLineNames({ [style]: input.value })[style];
+    if (typed && typed !== LINE_NAME_DEFAULTS[style]) lineNames[style] = typed; else delete lineNames[style];
+    const newName = lineName(style);
+    if (newName !== oldName) {
+      const msg = `Renamed line style "${oldName}" -> "${newName}"`;
+      logChange('link-style', msg);
+      pushUndoCheckpoint(msg);
+    }
+    renderLineLegend();
+  }, { once: true });
+}
 
 // cheap per-frame geometry update - just moves the existing visual paths
 // and polarity badges, doesn't touch which ones exist. Safe to call on
@@ -1957,6 +2037,7 @@ function rebuildEdgeVisuals() {
     edgeVisuals.push(entry);
   });
   redrawEdgeGeometry();
+  renderLineLegend();
   if (selectedLink) spotlightSelectedLink(); // the paths are new - light the selected one up again
 }
 
@@ -2157,6 +2238,7 @@ function setDiagramTitle(t) {
 
 buildGraph(DATA);
 setDiagramTitle(DATA.title);
+setLineNames(DATA.lineNames);
 restoreLoopsAndLogFrom(DATA);
 
 // baseline for the undo stack - the state as first loaded (whatever that
@@ -2697,6 +2779,7 @@ function pruneInvalidLoops() {
 function captureSnapshot() {
   return {
     title: diagramTitle,
+    lineNames: { ...lineNames },
     nodes: liveNodes.map(n => ({ id: n.id, level: n.level, x: n.x, y: n.y, pinned: !!n.pinned })),
     edges: edgeEls.map(e => ({ s: e.s, t: e.t, polarity: e.polarity, bend: e.bend, style: e.style, split: e.split })),
     loops: loops.map(l => ({ name: l.name, type: l.type, nodes: l.nodes.slice(), color: l.color })),
@@ -2735,6 +2818,7 @@ function restoreSnapshot(snap) {
   });
   snap.nodes.forEach(n => { if (n.pinned) setPinned(n.id, true); });
   setDiagramTitle(snap.title);
+  setLineNames(snap.lineNames);
   // each loop's own color travels with the snapshot (captureSnapshot saves
   // it) rather than being reassigned from the running loopColorSeq counter
   // here - a loop's color should stay exactly what it was before the
@@ -4417,7 +4501,7 @@ function buildSavedPage() {
     levels: levels.map(l => ({ level: l.level, key: l.key, label: l.label, color: l.color })),
     canvas: DATA.canvas,
     counts: { nodes: liveNodes.length, edges: edgeEls.length },
-    ...(({ title, loops, log }) => ({ title, loops, log }))(exportPayload()),
+    ...(({ title, lineNames: names, loops, log }) => ({ title, lineNames: names, loops, log }))(exportPayload()),
     loopsDropped: 0,
   };
   // escape "<" (so a node name holding a closing script tag can't end the
@@ -4471,6 +4555,7 @@ function buildXmile() {
 function exportPayload() {
   return {
     ...(diagramTitle ? { title: diagramTitle } : {}),
+    ...(Object.keys(lineNames).length ? { lineNames: { ...lineNames } } : {}),
     nodes: liveNodes.map(n => ({
       id: n.id,
       level: n.level,
@@ -4660,9 +4745,11 @@ function buildExportSvgInner({ nodeIds, edgeFilter, tintColor, tintOverrides, ti
 
   const edgeLayerOut = document.createElementNS(svgNS, 'g');
   const polarityLayerOut = document.createElementNS(svgNS, 'g');
+  const drawn = []; // the arrows in this image
   edgeVisuals.forEach(entry => {
     if (!nodeIdSet.has(entry.s) || !nodeIdSet.has(entry.t)) return;
     if (edgeFilter && !edgeFilter(entry)) return;
+    drawn.push(entry);
     const override = tintOverrides && tintOverrides.get(entry); // undefined, or a non-empty color array
     const clone = entry.el.cloneNode(false);
     // the live edge may currently carry an inline style (from spotlight/
@@ -4736,7 +4823,7 @@ function buildExportSvgInner({ nodeIds, edgeFilter, tintColor, tintOverrides, ti
   out.appendChild(polarityLayerOut);
 
   if (title && exportShowTitle) appendExportTitle(out, vb, title); // before the legend: may widen the image
-  if (exportShowLegend) appendSubsystemLegend(out, vb, nodeIds);
+  if (exportShowLegend) appendSubsystemLegend(out, vb, nodeIds, stylesInUse(drawn), plainArrowColor);
   return out;
 }
 
@@ -4779,40 +4866,58 @@ function appendExportTitle(out, vb, title) {
 
 // the subsystem color key, in rows below the diagram: one swatch + name per
 // subsystem that actually appears among nodeIds (a single-loop export only
-// lists the colors it uses). Grows the export's viewBox to make room.
-function appendSubsystemLegend(out, vb, nodeIds) {
+// lists the colors it uses), then one line + name per line style drawn, if
+// not all lines are solid. Grows the export's viewBox to make room.
+function appendSubsystemLegend(out, vb, nodeIds, lineStyles, lineColor) {
   const used = new Set(nodeIds.map(id => byId.get(id)).filter(Boolean).map(n => n.level));
-  const items = levels.filter(l => used.has(l.level));
-  if (!items.length) return;
-  const FONT_PX = 11, SWATCH_W = 14, SWATCH_H = 10, GAP = 6, ITEM_GAP = 22, ROW_H = 22, PAD = 36;
-  const ink = exportLegendInk;
+  const FONT_PX = 11, SWATCH_W = 14, SWATCH_H = 10, LINE_W = 34, GAP = 6, ITEM_GAP = 22, ROW_H = 22, PAD = 36;
+  // subsystems first, then (from a new row) what each line style means
+  const groups = [
+    levels.filter(l => used.has(l.level)).map(l => ({ label: l.label, color: l.color, w: SWATCH_W })),
+    lineStyles.map(style => ({ label: lineName(style), style, w: LINE_W })),
+  ].filter(items => items.length);
+  if (!groups.length) return;
   labelMeasureCtx.font = `600 ${FONT_PX}px 'Public Sans', sans-serif`;
 
   const left = vb.x + PAD, maxRight = vb.x + vb.w - PAD;
   const top = vb.y + vb.h; // just below the diagram's own bottom padding
   const g = document.createElementNS(svgNS, 'g');
-  let x = left, row = 0;
-  items.forEach(l => {
-    const w = SWATCH_W + GAP + labelMeasureCtx.measureText(l.label).width;
-    if (x > left && x + w > maxRight) { row++; x = left; }
-    const cy = top + row * ROW_H + ROW_H / 2;
-    const rect = document.createElementNS(svgNS, 'rect');
-    rect.setAttribute('x', x); rect.setAttribute('y', cy - SWATCH_H / 2);
-    rect.setAttribute('width', SWATCH_W); rect.setAttribute('height', SWATCH_H);
-    rect.setAttribute('rx', 2.5); rect.setAttribute('fill', l.color);
-    const text = document.createElementNS(svgNS, 'text');
-    text.setAttribute('x', x + SWATCH_W + GAP); text.setAttribute('y', cy + FONT_PX * 0.35);
-    text.setAttribute('fill', ink);
-    text.setAttribute('font-family', "'Public Sans', sans-serif");
-    text.setAttribute('font-size', FONT_PX); text.setAttribute('font-weight', 600);
-    text.textContent = l.label;
-    g.appendChild(rect); g.appendChild(text);
-    x += w + ITEM_GAP;
+  const add = (tag, attrs) => {
+    const el = document.createElementNS(svgNS, tag);
+    Object.entries(attrs).forEach(([k, v]) => el.setAttribute(k, v));
+    g.appendChild(el);
+    return el;
+  };
+  let row = -1, right = left;
+  groups.forEach(items => {
+    let x = left;
+    row++;
+    items.forEach(it => {
+      const w = it.w + GAP + labelMeasureCtx.measureText(it.label).width;
+      if (x > left && x + w > maxRight) { row++; x = left; }
+      const cy = top + row * ROW_H + ROW_H / 2;
+      if (it.style) {
+        add('path', {
+          d: `M${x},${cy} L${x + LINE_W - 2},${cy}`, fill: 'none', stroke: lineColor, 'stroke-width': 1.2,
+          'marker-end': 'url(#exp-arrow)', ...(LINK_DASHES[it.style] ? { 'stroke-dasharray': LINK_DASHES[it.style] } : {}),
+        });
+      } else {
+        add('rect', { x, y: cy - SWATCH_H / 2, width: SWATCH_W, height: SWATCH_H, rx: 2.5, fill: it.color });
+      }
+      add('text', {
+        x: x + it.w + GAP, y: cy + FONT_PX * 0.35, fill: exportLegendInk,
+        'font-family': "'Public Sans', sans-serif", 'font-size': FONT_PX, 'font-weight': 600,
+      }).textContent = it.label;
+      right = Math.max(right, x + w);
+      x += w + ITEM_GAP;
+    });
   });
   out.appendChild(g);
 
+  vb.w += Math.max(0, right - maxRight); // a name longer than the diagram is wide
   vb.h += (row + 1) * ROW_H + PAD * 0.6;
   out.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+  out.setAttribute('width', Math.round(vb.w));
   out.setAttribute('height', Math.round(vb.h));
 }
 
@@ -5305,7 +5410,7 @@ function importGraph(raw) {
     }
   });
 
-  return { title: cleanTitle(raw.title), nodes, edges, levels: importedLevels, log, loops: importedLoops, loopsDropped };
+  return { title: cleanTitle(raw.title), lineNames: cleanLineNames(raw.lineNames), nodes, edges, levels: importedLevels, log, loops: importedLoops, loopsDropped };
 }
 
 document.getElementById('import-btn').addEventListener('click', () => {
@@ -5378,6 +5483,7 @@ function applyImport(converted, isXmile, droppedCount) {
   setMergeMode(false);
   buildGraph(converted); // resets loops = [] as part of the rebuild
   setDiagramTitle(converted.title); // the uploaded diagram's own (none in a .xmile)
+  setLineNames(converted.lineNames);
   // a .xmile carries no positions - settle the random scatter above (which
   // needs the physics running, so free-arrange has to come off for it)
   if (isXmile) { setFreeMode(false); startSim(); }
