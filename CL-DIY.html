@@ -1618,6 +1618,11 @@ function onNodeClick(id) {
   }
 }
 
+// how far a link bows sideways when the user hasn't bent it themselves
+function autoBow(dist, bidir) {
+  return bidir ? 0 : Math.min(dist * 0.08, 26);
+}
+
 // trims each end back by that node's own radius (plus a small gap) so the
 // line - and its arrowhead - clears the node's fill instead of disappearing
 // under it, and returns the trimmed endpoints + control point rather than a
@@ -1637,8 +1642,7 @@ function edgeGeometry(a, b, bidir, bendOverride) {
   const maxPad = Math.max(dist / 2 - 1, 0); // keeps the two trims from crossing on very short edges
   const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
   const nx = -dy, ny = dx;
-  const autoBow = bidir ? 0 : Math.min(dist * 0.08, 26);
-  const bow = bendOverride != null ? bendOverride : autoBow;
+  const bow = bendOverride != null ? bendOverride : autoBow(dist, bidir);
   const cx = mx + (nx / dist) * bow, cy = my + (ny / dist) * bow;
   // a quadratic curve leaves each end heading straight at the control
   // point, so trimming along that direction lands the end exactly on the
@@ -3221,12 +3225,14 @@ const MAX_BEND = 220; // px - keeps a dragged edge from bowing into an absurd lo
 let simRunning = false;
 let settleFrames = 0;
 
+// a screen position in diagram coordinates (the ones node positions use),
+// via the viewport group's own screen transform - so it accounts for the
+// SVG's viewBox scaling as well as the pan and zoom
 function clientToWorld(clientX, clientY) {
-  const rect = stage.getBoundingClientRect();
-  return {
-    x: (clientX - rect.left - tx) / scale,
-    y: (clientY - rect.top - ty) / scale,
-  };
+  const pt = svg.createSVGPoint();
+  pt.x = clientX; pt.y = clientY;
+  const p = pt.matrixTransform(viewport.getScreenCTM().inverse());
+  return { x: p.x, y: p.y };
 }
 
 function applyPositions() {
@@ -3362,17 +3368,6 @@ function setLinkMode(on) {
 }
 document.getElementById('link-toggle').addEventListener('click', () => setLinkMode(!linkMode));
 
-// pointer position in diagram coordinates, via the viewport group's own
-// screen transform - unlike clientToWorld() (fine for the relative offsets
-// node dragging needs), this also accounts for the SVG's viewBox scaling,
-// so it can be compared with node positions directly
-function pointerToDiagram(ev) {
-  const pt = svg.createSVGPoint();
-  pt.x = ev.clientX; pt.y = ev.clientY;
-  const p = pt.matrixTransform(viewport.getScreenCTM().inverse());
-  return { x: p.x, y: p.y };
-}
-
 // the topmost visible node box under a diagram-space point, if any
 function nodeAtWorld(w) {
   for (let i = liveNodes.length - 1; i >= 0; i--) {
@@ -3386,7 +3381,7 @@ function nodeAtWorld(w) {
 function startLinkDraw(ev, n) {
   nodeEls.get(n.id).setPointerCapture(ev.pointerId);
   drawLink = { from: n.id, pointerId: ev.pointerId, target: null, moved: false };
-  updateLinkDraft(pointerToDiagram(ev));
+  updateLinkDraft(clientToWorld(ev.clientX, ev.clientY));
 }
 
 function setLinkTarget(id) {
@@ -3440,7 +3435,7 @@ function endLinkDraw(commit) {
 window.addEventListener('pointermove', (ev) => {
   if (!drawLink || ev.pointerId !== drawLink.pointerId) return;
   drawLink.moved = true;
-  updateLinkDraft(pointerToDiagram(ev));
+  updateLinkDraft(clientToWorld(ev.clientX, ev.clientY));
 });
 window.addEventListener('pointerup', (ev) => {
   if (drawLink && ev.pointerId === drawLink.pointerId) endLinkDraw(true);
@@ -3468,20 +3463,43 @@ function startEdgeDrag(ev, entry) {
   if (dragNode) return; // a node drag already owns this pointer gesture
   entry.hitEl.setPointerCapture(ev.pointerId);
   entry.hitEl.classList.add('dragging');
-  dragEdge = { entry, pointerId: ev.pointerId, moved: false };
+  // where along the curve it was grabbed: pulling the control point by d moves
+  // the curve there by 2t(1-t)d, so the pull is scaled up by that to keep the
+  // grabbed point under the pointer (limited near the ends, which barely move)
+  const geo = edgeGeometry(entry.a, entry.b, entry.bidir, entry.bend);
+  const w = clientToWorld(ev.clientX, ev.clientY);
+  let t = 0.5, nearest = Infinity;
+  for (let i = 0; i <= 50; i++) {
+    const p = pointAtT(geo, i / 50), d = Math.hypot(p.x - w.x, p.y - w.y);
+    if (d < nearest) { nearest = d; t = i / 50; }
+  }
+  const dist = Math.hypot(entry.b.x - entry.a.x, entry.b.y - entry.a.y) || 1;
+  dragEdge = {
+    entry, pointerId: ev.pointerId, moved: false,
+    downX: ev.clientX, downY: ev.clientY,
+    startBend: entry.bend != null ? entry.bend : autoBow(dist, entry.bidir),
+    gain: 1 / Math.max(2 * t * (1 - t), 0.2),
+    grab: null, // diagram position the pull is measured from, set once the drag really starts
+  };
 }
+
+const EDGE_DRAG_THRESHOLD = 3; // px - a click that wobbles a little isn't a bend
 
 window.addEventListener('pointermove', (ev) => {
   if (!dragEdge || ev.pointerId !== dragEdge.pointerId) return;
-  dragEdge.moved = true;
-  const { entry } = dragEdge;
+  if (!dragEdge.moved) {
+    if (Math.hypot(ev.clientX - dragEdge.downX, ev.clientY - dragEdge.downY) < EDGE_DRAG_THRESHOLD) return;
+    dragEdge.moved = true;
+    dragEdge.grab = clientToWorld(ev.clientX, ev.clientY); // from here, so crossing the threshold isn't itself a jump
+  }
+  const { entry, grab } = dragEdge;
   const { a, b } = entry;
   const dx = b.x - a.x, dy = b.y - a.y;
   const dist = Math.hypot(dx, dy) || 1;
   const nx = -dy / dist, ny = dx / dist; // same unit normal edgeGeometry()'s auto-bow uses
-  const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
   const w = clientToWorld(ev.clientX, ev.clientY);
-  const bend = Math.max(-MAX_BEND, Math.min(MAX_BEND, (w.x - mx) * nx + (w.y - my) * ny));
+  const pull = (w.x - grab.x) * nx + (w.y - grab.y) * ny; // how far it was pulled sideways, not where the pointer is
+  const bend = Math.max(-MAX_BEND, Math.min(MAX_BEND, dragEdge.startBend + pull * dragEdge.gain));
   entry.bend = bend;
   const fwd = edgeEls.find(e => e.s === entry.s && e.t === entry.t);
   if (fwd) fwd.bend = bend;
