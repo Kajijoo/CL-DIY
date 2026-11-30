@@ -284,6 +284,19 @@ __STYLE_CSS__</style>
       <span id="diagram-title-text" role="button" tabindex="0" title="Click to change the title of this diagram"></span>
       <input type="text" id="diagram-title-input" maxlength="200" autocomplete="off" aria-label="Diagram title" style="display:none" />
     </div>
+    <div class="link-bar" id="link-bar" style="display:none">
+      <span class="link-bar-name" id="link-bar-name"></span>
+      <button class="link-style-btn" type="button" data-link-style="solid" aria-label="Solid line" title="Solid line">
+        <svg viewBox="0 0 46 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 6 L37 6"/><path d="M36 2.5 L44 6 L36 9.5 Z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button class="link-style-btn" type="button" data-link-style="dashed" aria-label="Dashed line" title="Dashed line">
+        <svg viewBox="0 0 46 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 6 L37 6" stroke-dasharray="6 4"/><path d="M36 2.5 L44 6 L36 9.5 Z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button class="link-style-btn" type="button" data-link-style="dotted" aria-label="Short dashes" title="Short dashes">
+        <svg viewBox="0 0 46 12" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 6 L37 6" stroke-dasharray="2 2.5"/><path d="M36 2.5 L44 6 L36 9.5 Z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button class="link-split-btn" type="button" id="link-split" style="display:none"></button>
+    </div>
     <div class="zoom-controls">
       <button class="zoom-btn" id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
       <button class="zoom-btn" id="zoom-out" aria-label="Zoom out" title="Zoom out">-</button>

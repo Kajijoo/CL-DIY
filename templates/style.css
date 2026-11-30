@@ -853,6 +853,54 @@ body.reordering-loops, body.reordering-loops * { cursor: grabbing !important; us
   background: var(--bg);
 }
 
+/* shown while a link is selected: what its line looks like */
+.link-bar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 140px); /* clear of the zoom buttons */
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  cursor: default;
+  z-index: 5;
+}
+.link-bar-name { font-size: 0.78rem; font-weight: 600; color: var(--ink); margin-right: 6px; overflow-wrap: anywhere; }
+.link-style-btn {
+  display: inline-flex;
+  flex: none;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+.link-split-btn {
+  flex: none;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+.link-split-btn:hover { border-color: var(--accent); color: var(--accent); }
+.link-style-btn svg { width: 46px; height: 12px; }
+.link-style-btn:hover { border-color: var(--accent); color: var(--accent); }
+.link-style-btn[data-active="1"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
 .zoom-controls {
   position: absolute;
   bottom: 16px;

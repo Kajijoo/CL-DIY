@@ -379,6 +379,22 @@ function autoBow(dist, bidir) {
   return bidir ? 0 : Math.min(dist * 0.08, 26);
 }
 
+// the same for one arrow of a split pair: enough to keep the two lines, and
+// their +/- badges, clear of each other (they bow to opposite sides)
+function splitBow(dist) {
+  return Math.min(Math.max(dist * 0.12, 30), 44);
+}
+
+// how far an arrow on screen bows right now, and the curve that makes
+function bowOf(entry) {
+  if (entry.bend != null) return entry.bend;
+  const dist = Math.hypot(entry.b.x - entry.a.x, entry.b.y - entry.a.y) || 1;
+  return entry.split ? splitBow(dist) : autoBow(dist, entry.bidir);
+}
+function geometryOf(entry) {
+  return edgeGeometry(entry.a, entry.b, entry.bidir, bowOf(entry));
+}
+
 // trims each end back by that node's own radius (plus a small gap) so the
 // line - and its arrowhead - clears the node's fill instead of disappearing
 // under it, and returns the trimmed endpoints + control point rather than a
@@ -478,12 +494,18 @@ function positionLabel(g, geo, t) {
   g.setAttribute('transform', `translate(${p.x},${p.y})`);
 }
 
+// a link's line: solid unless its style says otherwise (dashed: - - ->,
+// dotted: the same with shorter dashes)
+const LINK_STYLES = { solid: 'solid', dashed: 'dashed', dotted: 'short dashes' };
+const LINK_DASHES = { dashed: '6 4', dotted: '2 2.5' };
+const isLinkStyle = (s) => s === 'dashed' || s === 'dotted';
+
 // cheap per-frame geometry update - just moves the existing visual paths
 // and polarity badges, doesn't touch which ones exist. Safe to call on
 // every drag/sim tick.
 function redrawEdgeGeometry() {
   edgeVisuals.forEach((entry) => {
-    const geo = edgeGeometry(entry.a, entry.b, entry.bidir, entry.bend);
+    const geo = geometryOf(entry);
     const d = edgeCurve(geo);
     entry.el.setAttribute('d', d);
     if (entry.hitEl) entry.hitEl.setAttribute('d', d); // wide invisible drag/hover target, same geometry
@@ -531,18 +553,22 @@ function createPolarityLabel(polarity, s, t) {
 // current edgeEls - call whenever the edge *set* or a polarity changes
 // (add/remove/merge/restore/import/polarity edit), not on every animation
 // frame. A reciprocal pair (A->B and B->A both saved) collapses into a
-// single double-headed path instead of two separate arcs.
+// single double-headed path, unless the user split that pair into two arcs.
 function rebuildEdgeVisuals() {
   edgeLayer.replaceChildren();
   polarityLayer.replaceChildren();
   edgeVisuals = [];
   const seen = new Set();
   edgeEls.forEach(e => {
-    const key = JSON.stringify(e.s < e.t ? [e.s, e.t] : [e.t, e.s]);
-    if (seen.has(key)) return;
-    seen.add(key);
-    const rev = edgeEls.find(o => o.s === e.t && o.t === e.s);
+    const other = edgeEls.find(o => o.s === e.t && o.t === e.s);
+    const split = !!(other && e.split && other.split);
+    const rev = split ? null : other; // the link this arrow also stands for, if any
     const bidir = !!rev;
+    if (bidir) {
+      const key = JSON.stringify(e.s < e.t ? [e.s, e.t] : [e.t, e.s]);
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
     const path = document.createElementNS(svgNS, 'path');
     path.setAttribute('class', 'edge-path');
     path.setAttribute('marker-end', 'url(#arrow)');
@@ -566,10 +592,13 @@ function rebuildEdgeVisuals() {
     }
 
     const entry = {
-      el: path, hitEl: hit, s: e.s, t: e.t, a: byId.get(e.s), b: byId.get(e.t), bidir,
+      el: path, hitEl: hit, s: e.s, t: e.t, a: byId.get(e.s), b: byId.get(e.t), bidir, split,
       bend: e.bend != null ? e.bend : (rev && rev.bend != null ? rev.bend : null),
+      style: e.style || (rev && rev.style) || null,
       fwdLabelEl, revLabelEl,
     };
+    // an attribute, so a PNG export's copy of the path keeps it
+    if (entry.style) path.setAttribute('stroke-dasharray', LINK_DASHES[entry.style]);
     hit.addEventListener('pointerdown', (ev) => startEdgeDrag(ev, entry));
     hit.addEventListener('click', (ev) => onEdgeClick(ev, entry));
     hit.addEventListener('pointerenter', () => setEdgeBadgesHovered(entry, true));
@@ -593,7 +622,7 @@ function addEdge(s, t) {
   if (!byId.has(s) || !byId.has(t)) return null;
   if (edgeEls.some(e => e.s === s && e.t === t)) return null;
   const a = byId.get(s), b = byId.get(t);
-  const entry = { s, t, polarity: null, bend: null };
+  const entry = { s, t, polarity: null, bend: null, style: null, split: false };
   edgeEls.push(entry);
 
   if (!neighborIds.get(s).includes(t)) neighborIds.get(s).push(t);
@@ -711,6 +740,8 @@ function buildGraph(sourceData) {
     if (!entry) return;
     if (e.polarity === '+' || e.polarity === '-') entry.polarity = e.polarity;
     if (typeof e.bend === 'number') entry.bend = e.bend;
+    if (isLinkStyle(e.style)) entry.style = e.style;
+    if (e.split === true) entry.split = true;
   });
   rebuildEdgeVisuals();
   renderAllLevelGrids();
@@ -862,6 +893,10 @@ function mergeNodes(ids, newName, level) {
     n.out.forEach(c => { if (!mergeIds.includes(c)) children.add(c); });
   });
 
+  // a pure rename changes nothing about the links themselves
+  const kept = mergeIds.length === 1
+    ? edgeEls.filter(e => e.s === mergeIds[0] || e.t === mergeIds[0]).map(e => ({ ...e }))
+    : [];
   mergeIds.forEach(id => {
     edgeEls.filter(e => e.s === id || e.t === id).forEach(removeEdge);
   });
@@ -883,6 +918,11 @@ function mergeNodes(ids, newName, level) {
 
   parents.forEach(p => addEdge(p, newName));
   children.forEach(c => addEdge(newName, c));
+  kept.forEach(k => {
+    const s = k.s === mergeIds[0] ? newName : k.s, t = k.t === mergeIds[0] ? newName : k.t;
+    const e = edgeEls.find(x => x.s === s && x.t === t);
+    if (e) { e.polarity = k.polarity; e.bend = k.bend; e.style = k.style; e.split = k.split; }
+  });
 
   merged.r = computeRadius(merged);
 
@@ -1307,7 +1347,7 @@ function captureSnapshot() {
   return {
     title: diagramTitle,
     nodes: liveNodes.map(n => ({ id: n.id, level: n.level, x: n.x, y: n.y, pinned: !!n.pinned })),
-    edges: edgeEls.map(e => ({ s: e.s, t: e.t, polarity: e.polarity, bend: e.bend })),
+    edges: edgeEls.map(e => ({ s: e.s, t: e.t, polarity: e.polarity, bend: e.bend, style: e.style, split: e.split })),
     loops: loops.map(l => ({ name: l.name, type: l.type, nodes: l.nodes.slice(), color: l.color })),
     levels: levels.map(l => ({ ...l })),
   };
@@ -1339,7 +1379,7 @@ function restoreSnapshot(snap) {
 
   buildGraph({
     nodes,
-    edges: snap.edges.map(e => ({ s: e.s, t: e.t, polarity: e.polarity, bend: e.bend })),
+    edges: snap.edges.map(e => ({ s: e.s, t: e.t, polarity: e.polarity, bend: e.bend, style: e.style, split: e.split })),
     levels: snap.levels,
   });
   snap.nodes.forEach(n => { if (n.pinned) setPinned(n.id, true); });
@@ -2277,18 +2317,17 @@ function startEdgeDrag(ev, entry) {
   // where along the curve it was grabbed: pulling the control point by d moves
   // the curve there by 2t(1-t)d, so the pull is scaled up by that to keep the
   // grabbed point under the pointer (limited near the ends, which barely move)
-  const geo = edgeGeometry(entry.a, entry.b, entry.bidir, entry.bend);
+  const geo = geometryOf(entry);
   const w = clientToWorld(ev.clientX, ev.clientY);
   let t = 0.5, nearest = Infinity;
   for (let i = 0; i <= 50; i++) {
     const p = pointAtT(geo, i / 50), d = Math.hypot(p.x - w.x, p.y - w.y);
     if (d < nearest) { nearest = d; t = i / 50; }
   }
-  const dist = Math.hypot(entry.b.x - entry.a.x, entry.b.y - entry.a.y) || 1;
   dragEdge = {
     entry, pointerId: ev.pointerId, moved: false,
     downX: ev.clientX, downY: ev.clientY,
-    startBend: entry.bend != null ? entry.bend : autoBow(dist, entry.bidir),
+    startBend: bowOf(entry),
     gain: 1 / Math.max(2 * t * (1 - t), 0.2),
     grab: null, // diagram position the pull is measured from, set once the drag really starts
   };
@@ -2448,6 +2487,7 @@ function resetSpotlightVisuals() {
 function clearSelection() {
   selected = null;
   selectedLink = null;
+  updateLinkBar();
   resetSpotlightVisuals();
   document.getElementById('detail').classList.remove('open');
 }
@@ -2463,7 +2503,61 @@ function spotlightSelectedLink() {
   if (!entry) { clearSelection(); return; } // it's gone
   applySpotlight(new Set([entry.s, entry.t]), (e) => e === entry, new Set(), 'var(--spotlight)');
   entry.el.style.strokeWidth = '2.4';
+  updateLinkBar();
 }
+
+// the line-style buttons, shown while a link is selected
+function updateLinkBar() {
+  const bar = document.getElementById('link-bar');
+  const entry = selectedLink && selectedLinkVisual();
+  bar.style.display = entry ? '' : 'none';
+  if (!entry) return;
+  document.getElementById('link-bar-name').textContent = `${entry.s} ${entry.bidir ? '<->' : '->'} ${entry.t}`;
+  bar.querySelectorAll('[data-link-style]').forEach(b => {
+    b.dataset.active = b.dataset.linkStyle === (entry.style || 'solid') ? '1' : '0';
+  });
+  const splitBtn = document.getElementById('link-split');
+  splitBtn.style.display = entry.bidir || entry.split ? '' : 'none'; // only if there is a link each way
+  splitBtn.textContent = entry.split ? 'Join into one arrow' : 'Split into two arrows';
+  splitBtn.title = entry.split
+    ? 'Draw both links as one two-way arrow again, with the line style of this one'
+    : 'Draw a separate arrow for each direction, so each can have its own line, be bent, and be deleted on its own';
+}
+
+// splits a two-way arrow into one arrow per link, or joins the two again.
+// Bends are dropped either way: they were made for the other shape.
+function toggleSplit() {
+  const entry = selectedLinkVisual();
+  if (!entry || !(entry.bidir || entry.split)) return;
+  const { s, t, split, style } = entry;
+  edgeEls.filter(e => (e.s === s && e.t === t) || (e.s === t && e.t === s)).forEach(e => {
+    e.split = !split;
+    e.bend = null;
+    e.style = style; // on joining, the two may have differed
+  });
+  rebuildEdgeVisuals();
+  const msg = split ? `Joined the two arrows between "${s}" and "${t}" into one` : `Split the arrow between "${s}" and "${t}" into two`;
+  logChange('link-style', msg);
+  pushUndoCheckpoint(msg);
+}
+document.getElementById('link-split').addEventListener('click', toggleSplit);
+
+// changes the selected link's line; a two-way arrow is drawn as one, so both
+// its links get the style
+function setLinkStyle(style) {
+  const entry = selectedLinkVisual();
+  if (!entry || (entry.style || 'solid') === style) return;
+  const { s, t, bidir } = entry;
+  edgeEls.filter(e => (e.s === s && e.t === t) || (bidir && e.s === t && e.t === s))
+    .forEach(e => { e.style = isLinkStyle(style) ? style : null; });
+  rebuildEdgeVisuals();
+  const msg = `Changed the line of "${s}" ${bidir ? '<->' : '->'} "${t}" to ${LINK_STYLES[style]}`;
+  logChange('link-style', msg);
+  pushUndoCheckpoint(msg);
+}
+// the bar sits on the canvas, but using it isn't a pan or a click on empty canvas
+['pointerdown', 'click'].forEach(t => document.getElementById('link-bar').addEventListener(t, (ev) => ev.stopPropagation()));
+document.querySelectorAll('[data-link-style]').forEach(b => b.addEventListener('click', () => setLinkStyle(b.dataset.linkStyle)));
 
 function onEdgeClick(ev, entry) {
   if (edgeJustDragged) { edgeJustDragged = false; ev.stopPropagation(); return; } // that was a bend
@@ -2523,6 +2617,7 @@ function selectNode(id) {
   if (showAllLoops) setShowAllLoops(false);
   selected = id;
   selectedLink = null;
+  updateLinkBar();
 
   const related = new Set([id, ...n.in, ...n.out]);
   applySpotlight(related, (e) => e.s === id || e.t === id, new Set([id]), 'var(--spotlight)');
@@ -2967,7 +3062,7 @@ function buildSavedPage() {
       x: Math.round(n.x * 10) / 10, y: Math.round(n.y * 10) / 10,
       r: n.r, in: n.in.slice(), out: n.out.slice(),
     })),
-    edges: edgeEls.map(e => ({ s: e.s, t: e.t, polarity: e.polarity || null, bend: e.bend != null ? Math.round(e.bend * 10) / 10 : null })),
+    edges: edgeEls.map(e => ({ s: e.s, t: e.t, polarity: e.polarity || null, bend: e.bend != null ? Math.round(e.bend * 10) / 10 : null, style: e.style, split: e.split })),
     levels: levels.map(l => ({ level: l.level, key: l.key, label: l.label, color: l.color })),
     canvas: DATA.canvas,
     counts: { nodes: liveNodes.length, edges: edgeEls.length },
@@ -3035,6 +3130,8 @@ function exportPayload() {
       const o = { source: e.s, target: e.t };
       if (e.polarity) o.polarity = e.polarity;
       if (e.bend != null) o.bend = Math.round(e.bend * 10) / 10;
+      if (e.style) o.style = e.style;
+      if (e.split) o.split = true; // drawn apart from the link the other way, rather than as one two-way arrow
       return o;
     }),
     // the color travels with the loop (a palette 'var(--loop-N)' or a custom '#rrggbb')
@@ -3827,7 +3924,7 @@ function importGraph(raw) {
     seenEdge.add(key);
     const polarity = re.polarity === '+' || re.polarity === '-' ? re.polarity : null;
     const bend = typeof re.bend === 'number' && Number.isFinite(re.bend) ? re.bend : null;
-    edges.push({ s, t, polarity, bend });
+    edges.push({ s, t, polarity, bend, style: isLinkStyle(re.style) ? re.style : null, split: re.split === true });
     byIdLocal.get(s).out.push(t);
     byIdLocal.get(t).in.push(s);
   });

@@ -127,7 +127,7 @@ def _sanitize_levels(raw_levels: object) -> list[dict] | None:
 def build_payload_from_json(json_path: str) -> dict:
     """Build the page payload directly from an exported/edited graph JSON -
     the shape the app's Save -> "Graph data (.json)" option produces:
-    {nodes:[{id,level,x,y}], edges:[{source,target[,polarity]}], loops, log[, title]}.
+    {nodes:[{id,level,x,y}], edges:[{source,target[,polarity,bend,style,split]}], loops, log[, title]}.
     No layout pass: positions are already baked in. Mirrors importGraph() in
     the embedded JS template (trim/dedupe, level/coordinate fallbacks, edge
     dedup, loop-cycle re-validation) so a JSON export renders identically
@@ -189,6 +189,10 @@ def build_payload_from_json(json_path: str) -> dict:
         bend = re_.get("bend")
         if isinstance(bend, (int, float)) and math.isfinite(bend):
             edge["bend"] = bend
+        if re_.get("style") in ("dashed", "dotted"):
+            edge["style"] = re_["style"]
+        if re_.get("split") is True:
+            edge["split"] = True
         edges_payload.append(edge)
         by_id[s]["out"].append(t)
         by_id[t]["in"].append(s)
