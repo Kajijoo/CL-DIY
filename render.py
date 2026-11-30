@@ -127,7 +127,7 @@ def _sanitize_levels(raw_levels: object) -> list[dict] | None:
 def build_payload_from_json(json_path: str) -> dict:
     """Build the page payload directly from an exported/edited graph JSON -
     the shape the app's Save -> "Graph data (.json)" option produces:
-    {nodes:[{id,level,x,y}], edges:[{source,target[,polarity]}], loops, log}.
+    {nodes:[{id,level,x,y}], edges:[{source,target[,polarity]}], loops, log[, title]}.
     No layout pass: positions are already baked in. Mirrors importGraph() in
     the embedded JS template (trim/dedupe, level/coordinate fallbacks, edge
     dedup, loop-cycle re-validation) so a JSON export renders identically
@@ -234,7 +234,9 @@ def build_payload_from_json(json_path: str) -> dict:
             else:
                 log_payload.append(line["text"])
 
+    title = raw.get("title")
     return {
+        "title": " ".join(title.split())[:200] if isinstance(title, str) else "",
         "nodes": nodes_payload,
         "edges": edges_payload,
         "levels": levels_payload,
@@ -248,7 +250,8 @@ def build_payload_from_json(json_path: str) -> dict:
 
 def render(path: str, drop_suffix: str | None = None) -> str:
     data = build_payload_from_json(path) if Path(path).suffix.lower() == ".json" else build_payload(path, drop_suffix)
-    graph_json = json.dumps(data, separators=(",", ":"))
+    # "<" escaped so a title or name holding a closing script tag can't end the script early
+    graph_json = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
 
     fonts = {
         "PS_400": _b64(FONT_DIR / "public-sans-400.woff2"),

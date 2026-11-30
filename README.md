@@ -28,6 +28,8 @@ Everything happens in your browser. Nothing is uploaded anywhere.
 - **Variables and links:** add, rename, merge and delete variables; draw
   causal links by dragging from one variable to another, and mark each one
   as positive (+) or negative (-).
+- **Title:** click at the top of the canvas to give the diagram a title. It is
+  saved with the diagram and can be shown on the exported image.
 - **Subsystems:** colour-code variables by group (for example individual,
   community, system). Subsystems can be renamed, recoloured, added and removed.
 - **Feedback loops:** trace a loop by clicking its variables in order and

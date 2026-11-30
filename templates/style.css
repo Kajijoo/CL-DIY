@@ -819,6 +819,40 @@ body.reordering-loops, body.reordering-loops * { cursor: grabbing !important; us
 .polarity-label[data-polarity="-"] circle { stroke: var(--spotlight); }
 .polarity-label[data-polarity="-"] .polarity-glyph { stroke: var(--spotlight); }
 
+/* the diagram's own title, top of the canvas; click to edit */
+.diagram-title {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 48px);
+  z-index: 4;
+  text-align: center;
+  pointer-events: none; /* only the text itself catches the pointer */
+}
+#diagram-title-text, #diagram-title-input {
+  pointer-events: auto;
+  font-family: 'Fraunces', serif;
+  font-weight: 600;
+  font-size: 1.35rem;
+  line-height: 1.25;
+  color: var(--ink);
+}
+#diagram-title-text { cursor: text; overflow-wrap: anywhere; }
+#diagram-title-text:hover { text-decoration: underline dotted; text-underline-offset: 4px; }
+#diagram-title-text.is-empty { font-size: 1rem; color: var(--ink-soft); opacity: 0.75; }
+#diagram-title-input {
+  width: 460px;
+  max-width: 100%;
+  box-sizing: border-box;
+  text-align: center;
+  padding: 2px 8px;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  background: var(--bg);
+}
+
 .zoom-controls {
   position: absolute;
   bottom: 16px;

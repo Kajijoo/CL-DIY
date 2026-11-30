@@ -755,7 +755,23 @@ function restoreLoopsAndLogFrom(source) {
   }
 }
 
+// ---- the diagram's title: free text at the top of the canvas, part of the
+// diagram like its variables are (undo, change log, saved files) ----
+let diagramTitle = '';
+const PAGE_TITLE = document.title;
+function cleanTitle(t) {
+  return typeof t === 'string' ? t.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
+}
+function setDiagramTitle(t) {
+  diagramTitle = cleanTitle(t);
+  const el = document.getElementById('diagram-title-text');
+  el.textContent = diagramTitle || 'Add a title...';
+  el.classList.toggle('is-empty', !diagramTitle);
+  document.title = diagramTitle ? `${diagramTitle} - CL-DIY` : PAGE_TITLE;
+}
+
 buildGraph(DATA);
+setDiagramTitle(DATA.title);
 restoreLoopsAndLogFrom(DATA);
 
 // baseline for the undo stack - the state as first loaded (whatever that
@@ -811,6 +827,7 @@ document.getElementById('clear-all-btn').addEventListener('click', () => {
   if (!confirm('Delete all nodes and links? This clears the entire diagram so you can build a new one from scratch.\n\n(Click Undo afterward if you change your mind.)')) return;
   buildGraph({ nodes: [], edges: [], levels }); // keep the current level scheme - only content is being cleared
   changeLog = [];
+  setDiagramTitle('');
   logChange('clear-all', 'Cleared the entire diagram - starting fresh');
   pushUndoCheckpoint('Cleared the entire diagram');
 });
@@ -1285,6 +1302,7 @@ function pruneInvalidLoops() {
 // it happens to break along the way. ----
 function captureSnapshot() {
   return {
+    title: diagramTitle,
     nodes: liveNodes.map(n => ({ id: n.id, level: n.level, x: n.x, y: n.y, pinned: !!n.pinned })),
     edges: edgeEls.map(e => ({ s: e.s, t: e.t, polarity: e.polarity, bend: e.bend })),
     loops: loops.map(l => ({ name: l.name, type: l.type, nodes: l.nodes.slice(), color: l.color })),
@@ -1322,6 +1340,7 @@ function restoreSnapshot(snap) {
     levels: snap.levels,
   });
   snap.nodes.forEach(n => { if (n.pinned) setPinned(n.id, true); });
+  setDiagramTitle(snap.title);
   // each loop's own color travels with the snapshot (captureSnapshot saves
   // it) rather than being reassigned from the running loopColorSeq counter
   // here - a loop's color should stay exactly what it was before the
@@ -1380,6 +1399,39 @@ window.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   e.preventDefault();
   if (isUndo) undo(); else redo();
+});
+
+const titleBox = document.getElementById('diagram-title');
+const titleText = document.getElementById('diagram-title-text');
+const titleInput = document.getElementById('diagram-title-input');
+// it sits on the canvas, but using it isn't a pan or a click on empty canvas
+['pointerdown', 'click'].forEach(t => titleBox.addEventListener(t, (ev) => ev.stopPropagation()));
+
+// Enter or clicking away saves, Esc cancels, an empty title removes it
+function startTitleEdit() {
+  titleInput.value = diagramTitle;
+  titleText.style.display = 'none';
+  titleInput.style.display = '';
+  titleInput.focus();
+  titleInput.select();
+}
+titleText.addEventListener('click', startTitleEdit);
+titleText.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); startTitleEdit(); }
+});
+titleInput.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter') titleInput.blur();
+  if (ev.key === 'Escape') { titleInput.value = diagramTitle; titleInput.blur(); }
+});
+titleInput.addEventListener('blur', () => {
+  titleInput.style.display = 'none';
+  titleText.style.display = '';
+  const oldTitle = diagramTitle, newTitle = cleanTitle(titleInput.value);
+  if (newTitle === oldTitle) return;
+  setDiagramTitle(newTitle);
+  const msg = !oldTitle ? `Set the title "${newTitle}"` : !newTitle ? `Removed the title "${oldTitle}"` : `Changed the title "${oldTitle}" -> "${newTitle}"`;
+  logChange('title', msg);
+  pushUndoCheckpoint(msg);
 });
 
 // inline rename from the loop list, same feel as renaming a subsystem:
@@ -1605,8 +1657,8 @@ function renderLoopList() {
         ? new Map(edgeVisuals.map(e => [e, loopColorsForEdge(e, exportLoops)]).filter(([, c]) => c.length))
         : null;
       const filename = exportLoops.length > 1
-        ? `${fileBase}-loops-${exportLoops.map(l => slugForFilename(l.name)).join('-')}.png`
-        : `${fileBase}-loop-${slugForFilename(loop.name)}.png`;
+        ? `${suggestedBase()}-loops-${exportLoops.map(l => slugForFilename(l.name)).join('-')}.png`
+        : `${suggestedBase()}-loop-${slugForFilename(loop.name)}.png`;
       openPngExport(() => buildExportSvg({
         nodeIds,
         edgeFilter: (entry) => exportLoops.some(l => edgeInLoop(l, entry)),
@@ -2767,6 +2819,11 @@ let fileBase = (() => {
   } catch (e) { /* an odd URL - keep the default */ }
   return 'cld-diagram';
 })();
+// until a name has been chosen (or came with a file), the title makes a better
+// default than "cld-diagram"
+function suggestedBase() {
+  return fileBase === 'cld-diagram' && diagramTitle ? cleanFileBase(diagramTitle.slice(0, 80)) : fileBase;
+}
 function cleanFileBase(s) {
   const base = (s || '').trim().replace(/\.(html?|json|xmile|csv|png)$/i, '').replace(/[\\/:*?"<>|]+/g, '-').trim();
   return base || 'cld-diagram';
@@ -2797,7 +2854,7 @@ async function saveWithPicker(blob, filename, mime) {
 const saveModal = document.getElementById('save-modal');
 const saveNameInput = document.getElementById('save-name');
 document.getElementById('save-btn').addEventListener('click', () => {
-  saveNameInput.value = fileBase;
+  saveNameInput.value = suggestedBase();
   saveModal.style.display = 'flex';
   saveNameInput.focus();
   saveNameInput.select();
@@ -2843,7 +2900,7 @@ function buildSavedPage() {
     levels: levels.map(l => ({ level: l.level, key: l.key, label: l.label, color: l.color })),
     canvas: DATA.canvas,
     counts: { nodes: liveNodes.length, edges: edgeEls.length },
-    ...(({ loops, log }) => ({ loops, log }))(exportPayload()),
+    ...(({ title, loops, log }) => ({ title, loops, log }))(exportPayload()),
     loopsDropped: 0,
   };
   // escape "<" (so a node name holding a closing script tag can't end the
@@ -2896,6 +2953,7 @@ function buildXmile() {
 // upload button read
 function exportPayload() {
   return {
+    ...(diagramTitle ? { title: diagramTitle } : {}),
     nodes: liveNodes.map(n => ({
       id: n.id,
       level: n.level,
@@ -2925,7 +2983,7 @@ function exportChangeLogCsv() {
   const rows = [['step', 'type', 'action', 'comment']];
   changeLog.slice().reverse().forEach((e, i) => rows.push([String(i + 1), e.type, e.text, e.comment || '']));
   const csv = rows.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
-  exportText(csv, fileBase + '-change-log.csv', 'text/csv', 'Change log CSV', '\uFEFF'); // BOM so Excel reads it as UTF-8
+  exportText(csv, suggestedBase() + '-change-log.csv', 'text/csv', 'Change log CSV', '\uFEFF'); // BOM so Excel reads it as UTF-8
 }
 document.getElementById('export-log-btn').addEventListener('click', exportChangeLogCsv);
 
@@ -3005,7 +3063,7 @@ window.addEventListener('keydown', (e) => {
 // Both the whole-diagram and single-loop export paths call this one
 // function - nodeIds/edgeFilter narrow what's included; tintColor (single
 // loop) or tintOverrides (the "show all loops" overlay) color the edges.
-function buildExportSvg({ nodeIds, edgeFilter, tintColor, tintOverrides }) {
+function buildExportSvg({ nodeIds, edgeFilter, tintColor, tintOverrides, title }) {
   // cloneWithBakedStyle() below bakes each node/label's *current* computed
   // opacity - if some other loop (or a selected node) is currently
   // spotlighted on the live page, a node this export includes but that
@@ -3020,7 +3078,7 @@ function buildExportSvg({ nodeIds, edgeFilter, tintColor, tintOverrides }) {
   const hadSelection = selected !== null;
   if (hadLoopHighlight || hadAllLoopsTint || hadSelection) resetSpotlightVisuals();
   try {
-    return buildExportSvgInner({ nodeIds, edgeFilter, tintColor, tintOverrides });
+    return buildExportSvgInner({ nodeIds, edgeFilter, tintColor, tintOverrides, title });
   } finally {
     if (hadLoopHighlight) applySelectedLoopsTint();
     else if (hadAllLoopsTint) applyAllLoopsTint();
@@ -3028,7 +3086,7 @@ function buildExportSvg({ nodeIds, edgeFilter, tintColor, tintOverrides }) {
   }
 }
 
-function buildExportSvgInner({ nodeIds, edgeFilter, tintColor, tintOverrides }) {
+function buildExportSvgInner({ nodeIds, edgeFilter, tintColor, tintOverrides, title }) {
   const nodeIdSet = new Set(nodeIds);
   const PAD = 36;
 
@@ -3156,8 +3214,46 @@ function buildExportSvgInner({ nodeIds, edgeFilter, tintColor, tintOverrides }) 
   out.appendChild(labelLayerOut);
   out.appendChild(polarityLayerOut);
 
+  if (title && exportShowTitle) appendExportTitle(out, vb, title); // before the legend: may widen the image
   if (exportShowLegend) appendSubsystemLegend(out, vb, nodeIds);
   return out;
+}
+
+// the diagram's title above it, wrapped to the image's width; a narrow diagram
+// is widened so a title isn't squeezed into a column of single words
+function appendExportTitle(out, vb, title) {
+  const FONT_PX = 24, LINE_H = 30, PAD = 36;
+  labelMeasureCtx.font = `600 ${FONT_PX}px 'Fraunces', serif`;
+  const width = (t) => labelMeasureCtx.measureText(t).width;
+  const words = title.split(' ');
+  const room = Math.max(vb.w - 2 * PAD, Math.min(width(title), 480), ...words.map(width));
+  const grow = room + 2 * PAD - vb.w;
+  if (grow > 0) { vb.x -= grow / 2; vb.w += grow; }
+  const lines = [];
+  words.forEach(w => {
+    const last = lines[lines.length - 1];
+    if (last !== undefined && width(last + ' ' + w) <= room) lines[lines.length - 1] = last + ' ' + w;
+    else lines.push(w);
+  });
+  const height = lines.length * LINE_H + PAD * 0.6;
+  vb.y -= height;
+  vb.h += height;
+  const g = document.createElementNS(svgNS, 'g');
+  lines.forEach((line, i) => {
+    const text = document.createElementNS(svgNS, 'text');
+    text.setAttribute('x', vb.x + PAD);
+    text.setAttribute('y', vb.y + PAD * 0.6 + i * LINE_H + FONT_PX);
+    text.setAttribute('fill', exportLegendInk);
+    text.setAttribute('font-family', "'Fraunces', serif");
+    text.setAttribute('font-size', FONT_PX);
+    text.setAttribute('font-weight', 600);
+    text.textContent = line;
+    g.appendChild(text);
+  });
+  out.appendChild(g);
+  out.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+  out.setAttribute('width', Math.round(vb.w));
+  out.setAttribute('height', Math.round(vb.h));
 }
 
 // the subsystem color key, in rows below the diagram: one swatch + name per
@@ -3304,6 +3400,7 @@ async function downloadPng(blob, filename) {
 // The two options persist for the rest of the session. ----
 let exportShowPolarity = true;  // whether exports include the +/- badges (read by buildExportSvgInner)
 let exportBackground = 'white'; // 'white' or 'transparent'
+let exportShowTitle = true;     // whether a whole-diagram export includes the title, if there is one
 let exportShowLegend = true;    // whether exports include the subsystem color key
 const NODE_INK_DEFAULT = '#ffffff', LEGEND_INK_DEFAULT = '#20241d'; // white names in the boxes; --ink's light-theme value
 let exportNodeInk = NODE_INK_DEFAULT, exportLegendInk = LEGEND_INK_DEFAULT;
@@ -3316,7 +3413,8 @@ const pngExportDownloadBtn = document.getElementById('png-export-download');
 
 // build() returns the export SVG - called again whenever an option changes,
 // so it must read the diagram fresh rather than reuse one SVG
-function openPngExport(build, filename) {
+function openPngExport(build, filename, hasTitle = false) {
+  document.getElementById('png-title-row').style.display = hasTitle ? '' : 'none';
   pngExportPending = { build, filename, blob: null };
   document.getElementById('png-name').value = filename.replace(/\.png$/i, '');
   syncPngOptionButtons();
@@ -3346,6 +3444,9 @@ function syncPngOptionButtons() {
   pngExportModal.querySelectorAll('[data-png-bg]').forEach(b => {
     b.dataset.active = b.dataset.pngBg === exportBackground ? '1' : '0';
   });
+  pngExportModal.querySelectorAll('[data-png-title]').forEach(b => {
+    b.dataset.active = (b.dataset.pngTitle === '1') === exportShowTitle ? '1' : '0';
+  });
   pngExportModal.querySelectorAll('[data-png-legend]').forEach(b => {
     b.dataset.active = (b.dataset.pngLegend === '1') === exportShowLegend ? '1' : '0';
   });
@@ -3366,6 +3467,11 @@ pngExportModal.querySelectorAll('[data-png-polarity]').forEach(b => b.addEventLi
 }));
 pngExportModal.querySelectorAll('[data-png-bg]').forEach(b => b.addEventListener('click', () => {
   exportBackground = b.dataset.pngBg;
+  syncPngOptionButtons();
+  renderPngPreview();
+}));
+pngExportModal.querySelectorAll('[data-png-title]').forEach(b => b.addEventListener('click', () => {
+  exportShowTitle = b.dataset.pngTitle === '1';
   syncPngOptionButtons();
   renderPngPreview();
 }));
@@ -3414,7 +3520,7 @@ document.getElementById('export-png-btn').addEventListener('click', () => {
     openPngExport(() => buildExportSvg({
       nodeIds: [...new Set([id, ...n.in, ...n.out])],
       edgeFilter: (e) => e.s === id || e.t === id,
-    }), `${fileBase}-${slugForFilename(id)}-connections.png`);
+    }), `${suggestedBase()}-${slugForFilename(id)}-connections.png`);
     return;
   }
   openPngExport(() => {
@@ -3423,8 +3529,9 @@ document.getElementById('export-png-btn').addEventListener('click', () => {
       nodeIds: liveNodes.map(n => n.id),
       edgeFilter: () => true,
       tintOverrides,
+      title: diagramTitle,
     });
-  }, `${fileBase}.png`);
+  }, `${suggestedBase()}.png`, !!diagramTitle);
 });
 
 document.getElementById('png-export-close').addEventListener('click', closePngExport);
@@ -3677,7 +3784,7 @@ function importGraph(raw) {
     }
   });
 
-  return { nodes, edges, levels: importedLevels, log, loops: importedLoops, loopsDropped };
+  return { title: cleanTitle(raw.title), nodes, edges, levels: importedLevels, log, loops: importedLoops, loopsDropped };
 }
 
 document.getElementById('import-btn').addEventListener('click', () => {
@@ -3749,6 +3856,7 @@ window.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeXmileDu
 function applyImport(converted, isXmile, droppedCount) {
   setMergeMode(false);
   buildGraph(converted); // resets loops = [] as part of the rebuild
+  setDiagramTitle(converted.title); // the uploaded diagram's own (none in a .xmile)
   // a .xmile carries no positions - settle the random scatter above (which
   // needs the physics running, so free-arrange has to come off for it)
   if (isXmile) { setFreeMode(false); startSim(); }

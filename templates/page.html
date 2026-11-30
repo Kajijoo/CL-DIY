@@ -171,6 +171,13 @@ __STYLE_CSS__</style>
         <label class="png-option-label" for="png-name">File name</label>
         <input type="text" class="mini-input" id="png-name" autocomplete="off" spellcheck="false" />
       </div>
+      <div class="png-option-row" id="png-title-row">
+        <span class="png-option-label">Title</span>
+        <div class="loop-type-grid">
+          <button class="loop-type-toggle" type="button" data-png-title="1">Show title</button>
+          <button class="loop-type-toggle" type="button" data-png-title="0">Hide title</button>
+        </div>
+      </div>
       <div class="png-option-row">
         <span class="png-option-label">Link signs</span>
         <div class="loop-type-grid">
@@ -192,7 +199,7 @@ __STYLE_CSS__</style>
           <label class="loop-type-toggle png-ink-custom" data-png-ink-node title="Pick a colour for the variable names in the boxes">
             <input type="color" id="png-ink-node" value="#ffffff" /> Node text
           </label>
-          <label class="loop-type-toggle png-ink-custom" data-png-ink-legend title="Pick a colour for the legend text">
+          <label class="loop-type-toggle png-ink-custom" data-png-ink-legend title="Pick a colour for the legend text (and the title)">
             <input type="color" id="png-ink-legend" value="#20241d" /> Legend text
           </label>
         </div>
@@ -273,6 +280,10 @@ __STYLE_CSS__</style>
       </defs>
       <g id="viewport"></g>
     </svg>
+    <div class="diagram-title" id="diagram-title">
+      <span id="diagram-title-text" role="button" tabindex="0" title="Click to change the title of this diagram"></span>
+      <input type="text" id="diagram-title-input" maxlength="200" autocomplete="off" aria-label="Diagram title" style="display:none" />
+    </div>
     <div class="zoom-controls">
       <button class="zoom-btn" id="zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
       <button class="zoom-btn" id="zoom-out" aria-label="Zoom out" title="Zoom out">-</button>
