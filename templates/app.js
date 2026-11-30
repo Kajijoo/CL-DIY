@@ -54,6 +54,7 @@ viewport.appendChild(linkDraftEl);
 // by addEdge()/removeEdge()/removeNode()/mergeNodes() as the user edits the diagram
 let byId, nodeEls, labelEls, edgeEls, edgeVisuals, neighborIds, liveNodes, activeLevel;
 let selected = null;
+let selectedLink = null; // { s, t } of the link clicked on the canvas - never set together with `selected`
 let suppressClick = false;
 let mergeMode = false, mergePicked = [], mergeLevel = 1;
 
@@ -570,11 +571,13 @@ function rebuildEdgeVisuals() {
       fwdLabelEl, revLabelEl,
     };
     hit.addEventListener('pointerdown', (ev) => startEdgeDrag(ev, entry));
+    hit.addEventListener('click', (ev) => onEdgeClick(ev, entry));
     hit.addEventListener('pointerenter', () => setEdgeBadgesHovered(entry, true));
     hit.addEventListener('pointerleave', () => setEdgeBadgesHovered(entry, false));
     edgeVisuals.push(entry);
   });
   redrawEdgeGeometry();
+  if (selectedLink) spotlightSelectedLink(); // the paths are new - light the selected one up again
 }
 
 function setEdgeBadgesHovered(entry, on) {
@@ -2028,6 +2031,7 @@ const MAX_SETTLE_FRAMES = 400; // safety cap so it can't idle forever
 
 let dragNode = null;
 let dragEdge = null;
+let edgeJustDragged = false; // the click that follows a bend isn't a click on the link
 const MAX_BEND = 220; // px - keeps a dragged edge from bowing into an absurd loop
 let simRunning = false;
 let settleFrames = 0;
@@ -2320,6 +2324,7 @@ window.addEventListener('pointermove', (ev) => {
 window.addEventListener('pointerup', (ev) => {
   if (!dragEdge || ev.pointerId !== dragEdge.pointerId) return;
   dragEdge.entry.hitEl.classList.remove('dragging');
+  edgeJustDragged = dragEdge.moved;
   dragEdge = null;
 });
 
@@ -2442,9 +2447,74 @@ function resetSpotlightVisuals() {
 
 function clearSelection() {
   selected = null;
+  selectedLink = null;
   resetSpotlightVisuals();
   document.getElementById('detail').classList.remove('open');
 }
+
+// the arrow standing for the selected link (a two-way arrow stands for two)
+function selectedLinkVisual() {
+  const { s, t } = selectedLink;
+  return edgeVisuals.find(e => (e.s === s && e.t === t) || (e.bidir && e.s === t && e.t === s));
+}
+
+function spotlightSelectedLink() {
+  const entry = selectedLinkVisual();
+  if (!entry) { clearSelection(); return; } // it's gone
+  applySpotlight(new Set([entry.s, entry.t]), (e) => e === entry, new Set(), 'var(--spotlight)');
+  entry.el.style.strokeWidth = '2.4';
+}
+
+function onEdgeClick(ev, entry) {
+  if (edgeJustDragged) { edgeJustDragged = false; ev.stopPropagation(); return; } // that was a bend
+  if (mergeMode || loopMode) return; // clicks are for picking variables there
+  ev.stopPropagation();
+  clearSelection();
+  clearLoopHighlight();
+  if (showAllLoops) setShowAllLoops(false);
+  selectedLink = { s: entry.s, t: entry.t };
+  spotlightSelectedLink();
+  const what = entry.bidir ? `both links between "${entry.s}" and "${entry.t}"` : `link "${entry.s}" -> "${entry.t}"`;
+  showImportStatus(`Selected ${what}. Press Delete or Backspace to remove ${entry.bidir ? 'them' : 'it'}.`);
+}
+
+// removes the link selected on the canvas; a two-way arrow is both its links
+function deleteSelectedLink() {
+  const entry = selectedLinkVisual();
+  if (!entry) return;
+  const { s, t, bidir } = entry;
+  clearSelection();
+  edgeEls.filter(e => (e.s === s && e.t === t) || (bidir && e.s === t && e.t === s)).forEach(removeEdge);
+  const msg = bidir ? `Removed both links between "${s}" and "${t}"` : `Removed link "${s}" -> "${t}"`;
+  logChange('remove-edge', msg);
+  pruneInvalidLoops();
+  pushUndoCheckpoint(msg);
+  refreshNodeVisual(s);
+  refreshNodeVisual(t);
+  rebuildEdgeVisuals();
+  updateStats();
+  showImportStatus(`${msg}. Undo brings ${bidir ? 'them' : 'it'} back.`);
+}
+
+// Delete / Backspace removes whatever is selected on the canvas
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+  if (dragNode || dragEdge || drawLink) return;
+  const focus = document.activeElement;
+  if (focus && (/^(INPUT|TEXTAREA|SELECT)$/.test(focus.tagName) || focus.isContentEditable)) return; // typing
+  if ([...document.querySelectorAll('.export-modal')].some(m => m.style.display !== 'none')) return; // a dialog is open
+  const shown = (id) => byId.has(id) && activeLevel[byId.get(id).level] !== false; // not hidden by the subsystem filter
+  if (selected && shown(selected)) {
+    e.preventDefault();
+    const name = selected;
+    removeNode(name);
+    showImportStatus(`Deleted "${name}". Undo brings it back.`);
+  } else if (selectedLink && shown(selectedLink.s) && shown(selectedLink.t)) {
+    e.preventDefault();
+    deleteSelectedLink();
+  }
+});
 
 function selectNode(id) {
   const n = byId.get(id);
@@ -2452,6 +2522,7 @@ function selectNode(id) {
   clearLoopHighlight(); // the spotlight mechanisms never run at once
   if (showAllLoops) setShowAllLoops(false);
   selected = id;
+  selectedLink = null;
 
   const related = new Set([id, ...n.in, ...n.out]);
   applySpotlight(related, (e) => e.s === id || e.t === id, new Set([id]), 'var(--spotlight)');
@@ -3076,13 +3147,15 @@ function buildExportSvg({ nodeIds, edgeFilter, tintColor, tintOverrides, title }
   const hadLoopHighlight = highlightedLoopIds.size > 0;
   const hadAllLoopsTint = showAllLoops;
   const hadSelection = selected !== null;
-  if (hadLoopHighlight || hadAllLoopsTint || hadSelection) resetSpotlightVisuals();
+  const hadLink = selectedLink !== null;
+  if (hadLoopHighlight || hadAllLoopsTint || hadSelection || hadLink) resetSpotlightVisuals();
   try {
     return buildExportSvgInner({ nodeIds, edgeFilter, tintColor, tintOverrides, title });
   } finally {
     if (hadLoopHighlight) applySelectedLoopsTint();
     else if (hadAllLoopsTint) applyAllLoopsTint();
     else if (hadSelection) selectNode(selected);
+    else if (hadLink) spotlightSelectedLink();
   }
 }
 
